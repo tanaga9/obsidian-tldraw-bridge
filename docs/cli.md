@@ -43,8 +43,9 @@ Preview output paths are local filesystem paths, resolved against the process's
 working directory; their parent directory must exist. They are separate from
 vault-relative diagram paths.
 
-Specify the vault for every command except `vaults`; diagram paths are vault-relative `.md` paths. `apply`,
-`batch`, `freehand`, `preview-many`, and `script` accept `--input -` for standard input. Results
+Omit `--vault` for `vaults` and `freehand-plan`. All other commands require a registered vault name or ID.
+Diagram paths are vault-relative `.md` paths. For commands that accept `--input`, pass `--input -` to read from standard input.
+For `create`, use `--body-input -` to read the new note’s initial prose from standard input. Results
 are JSON; handled errors are JSON on standard error with exit code 1.
 
 ## Show a shape in Obsidian
@@ -127,6 +128,8 @@ SDK access, result fields, errors, persistence, and request-ID recovery.
 | Purpose | CLI usage |
 | --- | --- |
 | Vaults and tldraw status | `vaults [--config-dir <folder-name>]`; no `--vault` |
+| Read note prose | `markdown-body <path>` returns the body and whole-file SHA-256 hash. |
+| Update note prose | `markdown-body-update <path> --file-hash <hash> --input <file>` requires all editors and bridge sessions for that note to be closed. See [Markdown body edits](../integrations/codex/skills/obsidian-tldraw/references/operations.md#markdown-body-edits). |
 | Installed style specification | `style-spec <path> --shape-type <type>`; the document must already be open |
 | Compact observation | `observe <path> [--ids <id> ... \| --bounds X Y W H] [--limit N]`; continue with `--offset N --revision <revision> --page-id <currentPageId>` |
 | Exact selected text formatting | `observe <path> --ids <id> ... --rich-text` |
@@ -134,6 +137,7 @@ SDK access, result fields, errors, persistence, and request-ID recovery.
 | Bullet lists | `format-text <path> --revision <revision> --shape-id <id> --list bullet` (or `none`) |
 | Full records | `state <path> [--record-type shape\|binding\|page\|asset]`; add `--full` to `apply`, `batch`, `script`, or `freehand` for full edit results |
 | Edit, save and export | `apply <path> --revision <revision> --page-id <page> --input <file> --preview-output <absolute-image-path>`; optional `--preview-ids`, `--preview-bounds`, `--preview-scale`, `--preview-format`, `--preview-quality` |
+| Plan freehand passes offline | `freehand-plan --input <file>` validates strokes and returns ordered passes with hashes. Omit `--vault` and `--request-id`. |
 | Freehand drawing | `freehand <path> --revision <revision> --input <file>`; see [drawing input](../integrations/codex/skills/obsidian-tldraw/references/freehand.md) |
 | Inspect an image | `image-info --file <image> [--max-dimension N --format webp --quality Q]` |
 | Insert PNG/WebP/JPEG | `insert-image <path> --revision <revision> --file <image> [--x X --y Y --width W --height H]` |

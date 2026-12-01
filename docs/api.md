@@ -47,8 +47,9 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
   A `doctor` failure with `TLDRAW_UNSUPPORTED` retains `pluginVersion` and
   `pluginUpdate` in its error details for the same advisory use.
 - `call(action, args, request_id=None)` returns a JSON-compatible result. Actions
-  include `capabilities`, `style-spec`, `doctor`, `create`, `open`, `reveal`, `observe`, `state`, `apply`,
+  include `capabilities`, `style-spec`, `doctor`, `create`, `markdown-body`, `markdown-body-update`, `open`, `reveal`, `observe`, `state`, `apply`,
   `batch`, `script`, `language-status`, `language-checkpoint`, `freehand`, `image-info`, `insert-image`, `saved`, `preview`, `preview-many`, and `close`.
+- `markdown-body` takes `{path}` and returns `{path, body, fileHash}`. To replace the prose, close the note’s editors and bridge session, then call `markdown-body-update` with `{path, body, fileHash}` using the hash from the read. A nonempty `body` must end with a newline (for example, `"Example\n"`). On `BODY_CONFLICT`, read the current body and reconcile the changes before submitting another update.
 - `reveal` takes `{path, shapeId}` for an open session and returns
   `{path, shapeId, pageId, visibleBoundsInView}`. It opens or activates the GUI
   tab and zooms to the target. `visibleBoundsInView` checks the bounds after
