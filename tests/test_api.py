@@ -84,6 +84,24 @@ class SharedApiTest(unittest.TestCase):
         bridge.call('preview', {'path': 'a.md', 'output': str(Path.cwd() / 'default.webp'), 'quality': .7})
         self.assertEqual(factory.return_value.call.call_args.args[1]['quality'], .7)
 
+    @patch('obsidian_tldraw_bridge.api.load_image', return_value={})
+    def test_oversized_integers_are_rejected_before_connecting(self, load_image):
+        factory = Mock()
+        with self.assertRaises(BridgeError) as failure:
+            Bridge('V', timeout=10**400, client_factory=factory)
+        self.assertEqual(failure.exception.code, 'INVALID_INPUT')
+        bridge = Bridge('V', client_factory=factory)
+        for action, args in (
+            ('observe', {'bounds': {'x': 0, 'y': 0, 'w': 10**400, 'h': 1}}),
+            ('insert-image', {'revision': 'r', 'x': 10**400, 'file': 'a.png'}),
+        ):
+            with self.subTest(action=action), self.assertRaises(BridgeError) as failure:
+                bridge.call(action, {'path': 'a.md', **args})
+            self.assertEqual(failure.exception.code, 'INVALID_INPUT')
+            self.assertEqual(failure.exception.outcome, 'not_applied')
+        load_image.assert_not_called()
+        factory.assert_not_called()
+
     def test_validation_is_available_without_cli_or_transport(self):
         factory = Mock()
         bridge = Bridge('V', client_factory=factory)

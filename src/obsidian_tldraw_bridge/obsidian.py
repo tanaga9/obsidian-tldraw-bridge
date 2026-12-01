@@ -2,7 +2,6 @@
 import base64
 from contextlib import contextmanager
 import json
-import math
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +10,9 @@ import sys
 import tempfile
 import time
 import uuid
+
+from .validation import is_finite_number
+
 
 class BridgeError(RuntimeError):
     def __init__(self, message, code="BRIDGE_ERROR", outcome="unknown", request_id=None, details=None):
@@ -79,7 +81,7 @@ def validate_connection(vault, timeout):
 
 
 def validate_timeout(timeout):
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+    if not is_finite_number(timeout) or timeout <= 0:
         raise BridgeError("Timeout must be positive and finite", code="INVALID_INPUT", outcome="not_applied")
 
 

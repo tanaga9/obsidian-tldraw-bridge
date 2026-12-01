@@ -1,9 +1,9 @@
 """Shared operation boundary for CLI and other adapters; no shell or CLI parsing."""
-import math
 from pathlib import Path
 from .obsidian import BridgeError, Client, validate_connection
 from .freehand import compile_script
 from .images import load_image
+from .validation import is_finite_number
 from .vaults import list_vaults
 
 
@@ -137,8 +137,7 @@ class Bridge:
                                      or not 0 <= args['quality'] <= 1 or args.get('format') != 'webp'):
                 invalid('quality must be between 0 and 1 and requires format=webp')
             for key in ('x', 'y', 'width', 'height'):
-                if key in args and (isinstance(args[key], bool) or not isinstance(args[key], (int, float))
-                                    or not math.isfinite(args[key]) or (key in ('width', 'height') and args[key] <= 0)):
+                if key in args and (not is_finite_number(args[key]) or (key in ('width', 'height') and args[key] <= 0)):
                     invalid(key + ' must be finite' + (' and positive' if key in ('width', 'height') else ''))
             for key, prefix in (('parentId', 'shape:'), ('shapeId', 'shape:'), ('pageId', 'page:')):
                 if key in args and (not isinstance(args[key], str) or not args[key].startswith(prefix)):
@@ -167,8 +166,7 @@ class Bridge:
                 invalid("ids must be a nonempty list of shape IDs")
             if "bounds" in args:
                 b = args["bounds"]
-                if (not isinstance(b, dict) or any(isinstance(b.get(k), bool) or
-                    not isinstance(b.get(k), (int, float)) or not math.isfinite(b[k]) for k in ("x", "y", "w", "h"))
+                if (not isinstance(b, dict) or any(not is_finite_number(b.get(k)) for k in ("x", "y", "w", "h"))
                     or b["w"] <= 0 or b["h"] <= 0):
                     invalid("Bounds must be finite with positive width and height")
         if action == "reveal":
@@ -192,7 +190,7 @@ class Bridge:
             if args.get('format', 'webp') not in ('png', 'webp'):
                 invalid("Preview format must be png or webp")
             if 'quality' in args and (isinstance(args['quality'], bool) or not isinstance(args['quality'], (int, float))
-                                     or not 0 <= args['quality'] <= 1 or not math.isfinite(args['quality'])
+                                     or not 0 <= args['quality'] <= 1
                                      or args.get('format', 'webp') != 'webp'):
                 invalid("Preview quality must be between 0 and 1 and is only supported for WebP")
             scale = args.get("scale", 1)

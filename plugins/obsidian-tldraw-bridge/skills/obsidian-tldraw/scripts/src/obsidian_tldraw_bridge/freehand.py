@@ -5,6 +5,9 @@ import math
 import re
 import struct
 
+from .validation import is_finite_number
+
+
 class FreehandCapacityError(ValueError):
     """A valid edit exceeds a per-request transport or drawing limit."""
 
@@ -13,11 +16,7 @@ _TOKEN = re.compile(r"[MLQCZ]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?")
 
 
 def number(value, name, minimum=None, maximum=None):
-    try:
-        finite = not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
-    except OverflowError:
-        finite = False
-    if not finite:
+    if not is_finite_number(value):
         raise ValueError(name + " must be finite")
     if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
         raise ValueError(name + " is out of range")
