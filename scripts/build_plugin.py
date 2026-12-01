@@ -6,7 +6,10 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from skill_bundle import copy_skill
+if __package__:
+    from .skill_bundle import copy_skill
+else:
+    from skill_bundle import copy_skill
 
 root = Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser()

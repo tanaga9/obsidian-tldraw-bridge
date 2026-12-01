@@ -85,6 +85,20 @@ class BuildMetadataTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(root/'scripts'/script), *args],
                               capture_output=True, text=True, cwd=root)
 
+    def test_builders_can_run_as_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.prepare_fixture(root)
+            for module, output in (
+                ('scripts.build_plugin', 'plugins/obsidian-tldraw-bridge/plugin.json'),
+                ('scripts.build_skill', 'dist/obsidian-tldraw/SKILL.md'),
+            ):
+                with self.subTest(module=module):
+                    built = subprocess.run([sys.executable, '-m', module], cwd=root,
+                                           capture_output=True, text=True)
+                    self.assertEqual(built.returncode, 0, built.stderr)
+                    self.assertTrue((root / output).is_file())
+
     def test_plugin_build_and_check_ignore_metadata_but_detect_source_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

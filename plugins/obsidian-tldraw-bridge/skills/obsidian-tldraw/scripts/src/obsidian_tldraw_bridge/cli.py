@@ -11,7 +11,8 @@ from .freehand import plan_passes
 
 def parser():
     p = argparse.ArgumentParser(description="Operate local Obsidian tldraw Markdown diagrams.")
-    p.add_argument("--vault", help="Obsidian vault name or id (omit for vaults and freehand-plan)")
+    p.add_argument("--vault", help="Obsidian vault name or ID. Omit for vaults and freehand-plan. "
+                                  "Required for all other commands.")
     p.add_argument("--obsidian", help="Obsidian CLI executable")
     p.add_argument("--timeout", type=float, default=30, help="Total dispatch/poll timeout in seconds (default: 30)")
     p.add_argument("--request-id", help="Idempotent request id; reuse only with identical arguments")

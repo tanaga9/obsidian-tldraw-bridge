@@ -2,7 +2,7 @@
 
 Ask an AI agent to create or revise a diagram, then open the same note in Obsidian and keep drawing with your usual tldraw tools. For example, after the agent lays out a workflow, you can rename a step or drag it to make room for another. Arrows bound to that step follow it when it moves.
 
-The editable drawing lives in your vault. You can export a preview to share and return to the note for the next change. The bridge provides a CLI and a Codex plugin with a bundled Skill that work with your existing Obsidian tldraw plugin.
+The editable drawing lives in your vault. You can export a preview to share and return to the note for the next change. The bridge provides a CLI and a Codex plugin with a bundled Skill. Both work with your existing Obsidian tldraw plugin as installed.
 
 ![Architecture: The agent launches the official Obsidian CLI, which loads the bridge runtime inside running Obsidian Desktop. Its dedicated Editor and the GUI synchronize through the existing tldraw plugin; Markdown is saved in the vault.](docs/diagrams/architecture.webp)
 
