@@ -4,8 +4,13 @@ This diagram explains the design model behind the drawing guidance, how its
 completion conditions and defaults guide individual decisions, and how
 maintainer evaluations can improve it.
 
-Normal use starts with a user's request and ends with delivering a checked,
-saved diagram for that user's purpose. Maintenance is separate: choose local
+The agent checks that the diagram serves the user's purpose, then delivers a
+saved tldraw note the user can keep editing in Obsidian. Choose drawing elements
+with the user's next edit in mind. On a retrospective board, each observation belongs
+on its own sticky note so someone can drag it into a different cluster or
+revise its wording during the meeting.
+
+For maintenance, choose local
 diagnosis and targeted checks for a concrete failure, or matched comparisons
 for a question about guide quality. Ordinary outputs do not automatically enter
 either maintenance path.
