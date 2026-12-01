@@ -6,6 +6,8 @@ from pathlib import Path
 import shutil
 import tempfile
 
+from skill_bundle import copy_skill
+
 root = Path(__file__).resolve().parents[1]
 p = argparse.ArgumentParser()
 p.add_argument("--check", action="store_true", help="Fail if checked-in package is stale")
@@ -26,12 +28,7 @@ def files(path):
 with tempfile.TemporaryDirectory() as tmp:
     package = Path(tmp) / "obsidian-tldraw-bridge"
     skill = package / "skills" / "obsidian-tldraw"
-    shutil.copytree(root / "integrations/codex/skills/obsidian-tldraw", skill,
-                    ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
-    scripts = skill / "scripts"
-    scripts.mkdir()
-    shutil.copy(root / "bridge.py", scripts / "bridge.py")
-    shutil.copytree(root / "src", scripts / "src", ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    copy_skill(root, skill)
     (package / "plugin.json").write_bytes((json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
     target = root / "plugins" / "obsidian-tldraw-bridge"
     if args.check:

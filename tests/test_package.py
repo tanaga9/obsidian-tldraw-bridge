@@ -71,7 +71,7 @@ class BuildMetadataTest(unittest.TestCase):
     def prepare_fixture(self, root):
         for directory in ('scripts', 'src/runtime', 'integrations/codex/skills/obsidian-tldraw/references'):
             (root/directory).mkdir(parents=True, exist_ok=True)
-        for script in ('build_plugin.py', 'build_skill.py'):
+        for script in ('build_plugin.py', 'build_skill.py', 'skill_bundle.py'):
             shutil.copy(ROOT/'scripts'/script, root/'scripts'/script)
         (root/'bridge.py').write_text('# Example CLI 日本語\n', encoding='utf-8')
         (root/'src/runtime/bridge.cjs').write_text('// Example runtime 日本語\n', encoding='utf-8')
