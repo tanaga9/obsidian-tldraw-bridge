@@ -745,6 +745,7 @@ test('create delegates Markdown generation to plugin and returns saved editable 
   assert.equal(result.created,true)
   assert.equal(result.path,'Drawings/project-plan.md')
   assert.equal(result.requestedPath,result.path)
+  assert.deepEqual(result.records,(await h.invoke('state',{path:result.path},'created-state')).records)
   assert.equal(result.persistence.saved,true)
   assert.equal(result.currentPageId,'page:a')
   assert.ok(result.revision)
@@ -951,6 +952,33 @@ function openFixture() {
   h.plugin.tlDataDocumentStoreManager.register=()=>registration
   return Object.assign(h,{registration,cleanup})
 }
+
+test('open returns session metadata by default and full state on request for new and existing sessions',async()=>{
+  for (const fullFirst of [false, true]) {
+    const h=openFixture(), path='new.md'
+    const summary=()=>h.invoke('open',{path},'summary')
+    const full=()=>h.invoke('open',{path,full:true},'full')
+    const first=await (fullFirst ? full() : summary())
+    const second=await (fullFirst ? summary() : full())
+    const state=await h.invoke('state',{path},'state')
+    const {records,...metadata}=state
+    assert.ok(records.some(r=>r.id==='shape:a'))
+    assert.equal(metadata.path,path)
+    assert.equal(metadata.currentPageId,'page:a')
+    assert.equal(metadata.revision,h.access.revision(h.editor))
+    assert.deepEqual(fullFirst ? first : second,state)
+    assert.deepEqual(fullFirst ? second : first,metadata)
+    assert.deepEqual(await summary(),metadata)
+    assert.deepEqual(await full(),state)
+  }
+})
+
+test('open rejects non-boolean full before initializing the session',async()=>{
+  const h=openFixture()
+  const failure=await failedJob(h,'open',{path:'new.md',full:'false'})
+  assert.equal(failure.code,'INVALID_INPUT')
+  assert.equal(h.access.sessionsFor(h.app).has('new.md'),false)
+})
 
 test('open allows an untested version and verifies the Editor APIs',async()=>{
   const h=openFixture()

@@ -638,7 +638,7 @@ function observe(app, args) {
   }
 }
 
-function state(app, path, {reconcile = true, allowRecovery = false} = {}) {
+function state(app, path, {reconcile = true, allowRecovery = false, includeRecords = true} = {}) {
   const session = sessionFor(app, path)
   if (!session || session.editor.isDisposed) throw new Error('No CLI Editor session')
   // A stale session may be the only copy. Avoid flushing into another file's store.
@@ -660,7 +660,7 @@ function state(app, path, {reconcile = true, allowRecovery = false} = {}) {
     activeFile: app.workspace.getActiveFile()?.path,
     guiViews: app.workspace.getLeavesOfType('tldraw-view')
       .filter(leaf => leaf.view.file?.path === session.path).length,
-    records: records(session.editor),
+    ...(includeRecords ? {records: records(session.editor)} : {}),
   }
 }
 
@@ -780,7 +780,7 @@ async function create(app, path, body) {
       if (initial.body.trim()) throw fault('BODY_CONFLICT', 'New note already contains prose; inspect it before replacing')
       bodyPersistence = await markdownBody(app, {path: initial.path, body, fileHash: initial.fileHash}, true, file)
     }
-    const result = await open(app, file.path, undefined, file)
+    const result = await open(app, file.path, {createdFile: file, full: true})
     return { ...result, created: true, requestedPath: path, persistence: await saved(app, result.path),
       ...(bodyPersistence ? {bodyPersistence} : {}) }
   } catch (error) {
@@ -801,8 +801,9 @@ async function create(app, path, body) {
   }
 }
 
-async function open(app, path, currentPageId, createdFile) {
-  if (sessionsFor(app).has(path)) return state(app, path)
+async function open(app, path, {currentPageId, createdFile, full = false}) {
+  if (typeof full !== 'boolean') throw fault('INVALID_INPUT', 'full must be a boolean')
+  if (sessionsFor(app).has(path)) return state(app, path, {includeRecords: full})
   const plugin = requirePlugin(app)
   const file = app.vault.getAbstractFileByPath(path)
   if (!file || file.extension !== 'md') throw new Error('Markdown document required')
@@ -862,7 +863,7 @@ async function open(app, path, currentPageId, createdFile) {
       if (!session.editor.getPage(currentPageId)) throw new Error(`Previous page no longer exists: ${currentPageId}`)
       session.editor.setCurrentPage(currentPageId)
     }
-    return state(app, path)
+    return state(app, path, {includeRecords: full})
   } catch (error) {
     // Initialization can fail because a new plugin lacks a cleanup API too.
     // Still release every resource whose API is available.
@@ -1346,7 +1347,7 @@ async function execute(app, action, args) {
   if (action === 'observe') return observe(app, args)
   if (action === 'create') return create(app, args.path, args.body)
   if (action === 'reveal') return reveal(app, args)
-  if (action === 'open') return open(app, args.path, args.currentPageId)
+  if (action === 'open') return open(app, args.path, {currentPageId: args.currentPageId, full: args.full})
   if (action === 'state') {
     const result = state(app, args.path, {allowRecovery: true})
     if (args.recordType !== undefined) {

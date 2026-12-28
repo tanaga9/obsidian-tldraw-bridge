@@ -49,6 +49,8 @@ class LiveReloadRecoveryTests(unittest.TestCase):
                         raise BridgeError('Unknown reopen outcome', code='RESULT_UNKNOWN',
                                           outcome='unknown', request_id=request_id)
                     self.session_open = True
+                    if not args.get('full'):
+                        snapshot.pop('records')
                     result = snapshot
                 elif action == 'doctor':
                     if not self.session_open and 'runtimeTestVersion: 2' in Path(self.module).read_text():

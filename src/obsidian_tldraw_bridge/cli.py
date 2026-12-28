@@ -16,6 +16,8 @@ def parser():
     p.add_argument("--obsidian", help="Obsidian CLI executable")
     p.add_argument("--timeout", type=float, default=30, help="Total dispatch/poll timeout in seconds (default: 30)")
     p.add_argument("--request-id", help="Idempotent request id; reuse only with identical arguments")
+    pretty_help = "Indent JSON output for readability (default: compact JSON)"
+    p.add_argument("--pretty", action="store_true", help=pretty_help)
     sub = p.add_subparsers(dest="command", required=True)
     vaults = sub.add_parser("vaults", help="List registered vaults and on-disk tldraw installation status")
     vaults.add_argument("--config-dir", default=".obsidian", help="Configuration folder name to inspect in each vault (default: .obsidian)")
@@ -83,6 +85,8 @@ def parser():
     for command in ("open", "state", "saved", "close"):
         command_parser = sub.add_parser(command)
         command_parser.add_argument("path", help="Vault-relative .md path")
+        if command == "open":
+            command_parser.add_argument("--full", action="store_true", help="Include all document records in the session result")
         if command == "state":
             command_parser.add_argument("--record-type", help="Filter exact records by typeName, e.g. shape or binding")
     batch = sub.add_parser("batch")
@@ -133,6 +137,9 @@ def parser():
     preview.add_argument("--scale", type=float, default=1, help="Export scale, greater than 0 and at most 4")
     preview.add_argument("--format", choices=('png', 'webp'), help="Output format (default: webp; not inferred from the filename)")
     preview.add_argument("--quality", type=float, help="WebP encoding quality 0–1 (default 0.9); not supported with --format png")
+    # Accept --pretty on either side of the command without resetting a global flag.
+    for command_parser in sub.choices.values():
+        command_parser.add_argument("--pretty", action="store_true", default=argparse.SUPPRESS, help=pretty_help)
     return p
 
 
@@ -147,8 +154,9 @@ def _read_input(path):
     return source[1:] if source.startswith("\ufeff") else source
 
 
-def _print_json(value, stream, *, ensure_ascii=False):
-    text = json.dumps(value, ensure_ascii=ensure_ascii, indent=2) + "\n"
+def _print_json(value, stream, *, pretty=False, ensure_ascii=False):
+    formatting = {"indent": 2} if pretty else {"separators": (",", ":")}
+    text = json.dumps(value, ensure_ascii=ensure_ascii, **formatting) + "\n"
     buffer = getattr(stream, "buffer", None)
     if buffer is not None:
         stream.flush()
@@ -181,7 +189,7 @@ def main(argv=None):
             result = _execute(options)
     except (BridgeError, OSError, ValueError, KeyError) as exc:
         error = exc if isinstance(exc, BridgeError) else BridgeError(str(exc), code="INVALID_INPUT", outcome="not_applied")
-        _print_json({"error": error.as_dict()}, sys.stderr)
+        _print_json({"error": error.as_dict()}, sys.stderr, pretty=options.pretty)
         return 1
     return _output(options, result)
 
@@ -191,6 +199,8 @@ def _execute(options):
     args = {}
     if hasattr(options, "path"):
         args["path"] = options.path
+    if getattr(options, "full", False):
+        args["full"] = True
     if getattr(options, "revision", None):
         args["revision"] = options.revision
     if options.command == 'create' and options.body_input is not None:
@@ -218,8 +228,6 @@ def _execute(options):
         if not operations:
             raise ValueError('Specify mark flags or --list')
         args['operations'] = operations
-        if options.full:
-            args['full'] = True
     if options.command == "style-spec":
         args["shapeType"] = options.shape_type
     if options.command == 'language-status' and options.diagram_id is not None:
@@ -235,11 +243,7 @@ def _execute(options):
             value = getattr(options, key)
             if value is not None:
                 args[{'parent_id': 'parentId', 'page_id': 'pageId', 'shape_id': 'shapeId'}.get(key, key)] = value
-        if options.full:
-            args['full'] = True
     if options.command in ("apply", "batch", "script", "freehand", "language-checkpoint"):
-        if options.full:
-            args["full"] = True
         source = _read_input(options.input)
         if options.command in ("apply", "batch"):
             data = json.loads(source)
@@ -298,7 +302,7 @@ def _output(options, result):
     # Output errors happen after execution and cannot make a completed edit
     # unapplied. Keep the successful result, including when no receipt was retained.
     try:
-        _print_json(result, sys.stdout)
+        _print_json(result, sys.stdout, pretty=options.pretty)
     except (OSError, ValueError) as exc:
         if isinstance(exc, OSError):
             # Discard pending output so shutdown does not retry a failed flush
@@ -318,6 +322,6 @@ def _output(options, result):
                             details={'command': options.command, 'result': result,
                                      'recovery': 'The command completed. Inspect this result; do not repeat mutations.'})
         # Escaping also preserves results that could not be encoded as UTF-8.
-        _print_json({'error': error.as_dict()}, sys.stderr, ensure_ascii=True)
+        _print_json({'error': error.as_dict()}, sys.stderr, pretty=options.pretty, ensure_ascii=True)
         return 1
     return 0

@@ -12,6 +12,41 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from obsidian_tldraw_bridge.cli import main
 
 
+class JsonOutputTest(unittest.TestCase):
+    def test_open_defaults_to_compact_utf8_and_requests_records_only_with_full(self):
+        for flags in ([], ['--full']):
+            args = {'path': '図 面.md'}
+            result = {**args, 'revision': 'r'}
+            if flags:
+                args['full'] = True
+                result['records'] = [{'id': 'page:a'}]
+            with self.subTest(flags=flags), patch('obsidian_tldraw_bridge.cli.Client') as client, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                client.return_value.call.return_value = result
+                self.assertEqual(main(['--vault', 'V', '--request-id', 'req', 'open', '図 面.md', *flags]), 0)
+                client.return_value.call.assert_called_once_with('open', args, 'req')
+                self.assertEqual(output.getvalue(), json.dumps(result, ensure_ascii=False, separators=(',', ':')) + '\n')
+
+    def test_pretty_before_or_after_command_changes_only_formatting(self):
+        result = {'records': [{'name': '図\nA'}]}
+        for command in (['--pretty', 'open', 'a.md', '--full'], ['open', 'a.md', '--full', '--pretty']):
+            with self.subTest(command=command), patch('obsidian_tldraw_bridge.cli.Client') as client, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                client.return_value.call.return_value = result
+                self.assertEqual(main(['--vault', 'V', *command]), 0)
+                client.return_value.call.assert_called_once_with('open', {'path': 'a.md', 'full': True}, None)
+                self.assertEqual(output.getvalue(), json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+
+    def test_handled_errors_use_the_selected_json_format(self):
+        for flags in ([], ['--pretty']):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(main(['--vault', 'V', 'state', '../bad.md', *flags]), 1)
+                error = json.loads(errors.getvalue())
+                self.assertEqual(error['error']['code'], 'INVALID_INPUT')
+                formatting = {'indent': 2} if flags else {'separators': (',', ':')}
+                self.assertEqual(errors.getvalue(), json.dumps(error, **formatting) + '\n')
+
+
 class CreateCommandTest(unittest.TestCase):
     def test_create_dispatches_path_and_request_id_without_revision(self):
         with patch('obsidian_tldraw_bridge.cli.Client') as client:

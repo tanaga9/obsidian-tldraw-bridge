@@ -94,7 +94,7 @@ with runtime_directory() as directory:
     try:
         if copied_path:
             vault_task('await app.vault.create(' + json.dumps(copied_path) + ', await app.vault.read(app.vault.getAbstractFileByPath(' + json.dumps(a.path) + ')))')
-        before = call('open', args)
+        before = call('open', args | {'full': True})
         if copied_path:
             before = call('script', args | {'full': True,
                 'revision': before['revision'],
@@ -125,7 +125,7 @@ with runtime_directory() as directory:
         call('close', args)
         updated = call('doctor')
         assert updated['runtimeTestVersion'] == 2 and updated['pendingUpdate'] is None
-        reopened = call('open', dict(args, currentPageId=before['currentPageId']))
+        reopened = call('open', dict(args, currentPageId=before['currentPageId'], full=True))
         expected = edited if copied_path else before
         assert reopened['records'] == expected['records']
         assert reopened['revision'] == expected['revision']

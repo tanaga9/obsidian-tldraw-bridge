@@ -45,8 +45,15 @@ vault-relative diagram paths.
 
 Omit `--vault` for `vaults` and `freehand-plan`. All other commands require a registered vault name or ID.
 Diagram paths are vault-relative `.md` paths. For commands that accept `--input`, pass `--input -` to read from standard input.
-For `create`, use `--body-input -` to read the new note’s initial prose from standard input. Results
-are JSON; handled errors are JSON on standard error with exit code 1.
+For `create`, use `--body-input -` to read the new note’s initial prose from standard input.
+Results use compact, single-line JSON. Handled errors use the same format on
+standard error with exit code 1. Add `--pretty` before or after the command
+for two-space indentation.
+
+`open <path>` returns session details including `path`, `revision`, and
+`currentPageId`. Use `open <path> --full` to also return all document `records`.
+For an existing session, `observe` reads the current page and `state` retrieves
+exact records. The revision always covers the entire document.
 
 ## Show a shape in Obsidian
 

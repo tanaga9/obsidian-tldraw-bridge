@@ -39,6 +39,11 @@ fallback only when the atomic API is unavailable; it cannot guarantee isolation.
 
 ## Session lifecycle
 
+`open <path>` returns session details and the whole-document revision. Use
+`observe` for current-page content. Request `open <path> --full` only when all
+document records are needed immediately. CLI JSON is compact by default and
+`--pretty` adds indentation for human readers.
+
 The bridge uses a dedicated Editor synchronized with the plugin's human GUI
 Editors. Human edits change the revision; use bridge edits rather than replacing
 embedded drawing JSON on disk.

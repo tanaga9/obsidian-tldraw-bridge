@@ -107,7 +107,7 @@ return {webp:canvas.toDataURL('image/webp'),jpeg:canvas.toDataURL('image/jpeg'),
                 assert (error.code, error.outcome) == ('IMAGE_TOO_LARGE' if extension == 'size' else 'INVALID_INPUT', 'not_applied')
         assert c.call('state', {'path': path})['revision'] == before['revision']
         c.call('close', {'path': path})
-        reopened = c.call('open', {'path': path})
+        reopened = c.call('open', {'path': path, 'full': True})
         assets = [record for record in reopened['records'] if record['typeName'] == 'asset']
         assert len(assets) == 4
         assert {fixtures['webp'], fixtures['jpeg'], fixtures['png']} <= {asset['props']['src'] for asset in assets}

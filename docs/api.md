@@ -49,6 +49,10 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
 - `call(action, args, request_id=None)` returns a JSON-compatible result. Actions
   include `capabilities`, `style-spec`, `doctor`, `create`, `markdown-body`, `markdown-body-update`, `open`, `reveal`, `observe`, `state`, `apply`,
   `batch`, `script`, `language-status`, `language-checkpoint`, `freehand`, `image-info`, `insert-image`, `saved`, `preview`, `preview-many`, and `close`.
+- `open` returns session details including `path`, `currentPageId`, and the
+  whole-document `revision`. Pass `{"path": "Drawings/example.md", "full": True}`
+  to include all document `records` on initial open or session reuse.
+  `create` still includes records by default.
 - On `CREATE_INCOMPLETE`, inspect `details.cause` and `details.recovery`.
   If `details.sessionPath` exists, pass it to `state` to recover the registered
   editor's records. A rename can make this differ from `details.path`.

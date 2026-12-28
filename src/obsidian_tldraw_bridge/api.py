@@ -44,7 +44,7 @@ class Bridge:
             "style-spec": {"path", "shapeType"},
             "language-status": {"path", "diagramId"},
             "language-checkpoint": {"path", "revision", "checkpoint", "full"},
-            "open": {"path", "currentPageId"}, "state": {"path", "recordType"}, "saved": {"path"}, "close": {"path"},
+            "open": {"path", "currentPageId", "full"}, "state": {"path", "recordType"}, "saved": {"path"}, "close": {"path"},
             "reveal": {"path", "shapeId"},
             "observe": {"path", "revision", "pageId", "limit", "offset", "ids", "bounds", "includeRichText"},
             "apply": {"path", "revision", "pageId", "operations", "full", "preview"}, "batch": {"path", "revision", "operations", "full"},
@@ -60,6 +60,8 @@ class Bridge:
         if not isinstance(arguments, dict) or set(arguments) - fields[action]:
             invalid("Arguments must be an object with known fields")
         args = dict(arguments)
+        if action == "open" and "full" in args and not isinstance(args["full"], bool):
+            invalid("full must be a boolean")
         if action == "apply" and "preview" in args:
             preview = args["preview"]
             allowed = {"output", "ids", "bounds", "scale", "format", "quality"}

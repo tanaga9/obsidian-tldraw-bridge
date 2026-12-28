@@ -13,6 +13,18 @@ from obsidian_tldraw_bridge.cli import main
 
 
 class SharedApiTest(unittest.TestCase):
+    def test_open_full_requires_a_boolean_before_connecting(self):
+        factory = Mock()
+        bridge = Bridge('V', client_factory=factory)
+        for full in (None, 0, 1, 'false', []):
+            with self.subTest(full=full), self.assertRaises(BridgeError) as failure:
+                bridge.call('open', {'path': 'a.md', 'full': full})
+            self.assertEqual(failure.exception.code, 'INVALID_INPUT')
+        factory.assert_not_called()
+        args = {'path': 'a.md', 'currentPageId': 'page:a', 'full': False}
+        bridge.call('open', args)
+        factory.return_value.call.assert_called_once_with('open', args, None)
+
     def test_edit_preview_is_validated_before_connecting(self):
         factory = Mock()
         bridge = Bridge('V', client_factory=factory)
