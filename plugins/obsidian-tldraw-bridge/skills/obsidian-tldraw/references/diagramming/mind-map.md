@@ -29,7 +29,7 @@ Reuse a suitable illustration or draw a simple motif with native shapes.
 Use ImageGen when an original illustration would make the topic or an
 association clearer. Generate the central image or a branch illustration
 as a separate, text-free asset with a background that leaves the branch
-roots visible. Follow the [image insertion workflow](../operations.md#image-insertion).
+roots visible. Follow the [image insertion workflow](../operations/images.md#image-insertion).
 Use a native motif if the generated asset is unavailable or unusable.
 Keep titles, branch strokes, and labels editable in tldraw.
 

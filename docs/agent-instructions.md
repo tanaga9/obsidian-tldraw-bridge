@@ -69,4 +69,4 @@ Place this in guidance the agent will load:
 Exporting for inspection and showing an image in the conversation are separate
 actions. Specify both frequencies if that matters. The current `preview` command
 defaults to WebP and also supports PNG; the filename extension does not select
-the format. See [image preview options](../integrations/codex/skills/obsidian-tldraw/references/operations.md#image-preview).
+the format. See [image preview options](../integrations/codex/skills/obsidian-tldraw/references/operations/preview.md#image-preview).

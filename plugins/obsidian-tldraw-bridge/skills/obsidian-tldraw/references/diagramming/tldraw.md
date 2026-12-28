@@ -57,7 +57,7 @@ Choose the mechanism by the intended result:
 | --- | --- |
 | A contained subdiagram appears both on its own and within a larger diagram | Nest its frame and make its content descendants of that frame. Accept the inner clipping and the inner frame's visible decoration in the larger export. |
 | Deliberately conceal distracting content in a composed view | Overlap frames and set the hierarchy and sibling order so the foreground frame's background masks the intended region. Preserve the source shapes; verify that required labels and connections remain understandable. This changes the rendered composition wherever those frames are included. |
-| Export several independent regions of one master drawing | Use `preview --bounds X Y W H` in page coordinates. Extra frames are unnecessary; visible frames can add unwanted decoration or occlusion. See [image preview](../operations.md#image-preview). |
+| Export several independent regions of one master drawing | Use `preview --bounds X Y W H` in page coordinates. Extra frames are unnecessary; visible frames can add unwanted decoration or occlusion. See [image preview](../operations/preview.md#image-preview). |
 
 Keep these mechanisms separate (verified with plugin 1.32.0 / SDK 5.4.0):
 

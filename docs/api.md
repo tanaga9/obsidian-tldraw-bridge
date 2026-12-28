@@ -85,7 +85,7 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
   output. JSON results are detached and validated inside the rollback transaction
   (64 KiB UTF-8, container depth 32). No return is `{"hasValue":false}`; null is
   `{"hasValue":true,"value":null}`. Invalid results restore Store changes.
-  See [script results](../integrations/codex/skills/obsidian-tldraw/references/operations.md#script-results)
+  See [script results](../integrations/codex/skills/obsidian-tldraw/references/operations/scripting.md#script-results)
   for allowed types, errors, and persistence-failure recovery.
 - `apply` optionally accepts `preview: {output, ids?, bounds?, scale?, format?, quality?}`.
   It verifies the saved edit, then exports that revision in the same request.
@@ -128,14 +128,16 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
   that revision. The selected page is restored even on failure. Render, save,
   and revision failures preserve output files. Each file is replaced atomically. Earlier replacements can succeed
   before a later failure. `PREVIEW_WRITE_FAILED` reports completed `details.previews` and
-  `details.failedPath` with outcome `unknown`. See [multiple views](../integrations/codex/skills/obsidian-tldraw/references/operations.md#page-selection-and-multiple-views).
+  `details.failedPath` with outcome `unknown`. See [multiple views](../integrations/codex/skills/obsidian-tldraw/references/operations/preview.md#page-selection-and-multiple-views).
 - Failures raise `BridgeError`; `as_dict()` exposes the same fields as CLI `error` objects.
 
 Paths, revisions, image file types/layout, observation/preview options, and freehand input are validated
 before connecting. Runtime operation and SDK validation apply to every caller.
 
 The canonical [operations reference](../integrations/codex/skills/obsidian-tldraw/references/operations.md)
-defines discovery, operation fields, coordinates, results, errors, and recovery.
+defines operation fields, coordinates, results, errors, and recovery.
+See [connection diagnostics](../integrations/codex/skills/obsidian-tldraw/references/operations/connection.md)
+for CLI discovery and troubleshooting.
 Use [the freehand reference](../integrations/codex/skills/obsidian-tldraw/references/freehand.md)
 for drawing input. These interfaces follow the [compatibility policy](development.md#compatibility-policy).
 

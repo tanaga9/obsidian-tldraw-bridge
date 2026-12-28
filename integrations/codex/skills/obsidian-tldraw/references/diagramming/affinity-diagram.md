@@ -39,7 +39,7 @@ fork status on the note when it matters across several clusters.
 Count the saved sticky notes by item ID. Each source ID must appear exactly
 once, and every saved note must carry an ID from the source list. If a card
 needs a shorter display name, keep the full name and source in a linked inventory or in the
-note’s [Markdown body](../operations.md#markdown-body-edits). When delivering
+note’s [Markdown body](../operations/markdown-body.md#markdown-body-edits). When delivering
 the board, explain one relationship the grouping reveals. Distinguish that
 interpretation from a documented dependency or cause.
 

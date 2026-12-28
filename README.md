@@ -54,7 +54,7 @@ sample export instructions.
 Skills can search and read source notes, edit ordinary Markdown, and work with
 Bases (`.base`) and Obsidian Canvas (`.canvas`). Use the bridge for the drawing
 inside a tldraw note. For prose in that same note, use the bridge's
-[Markdown body workflow](integrations/codex/skills/obsidian-tldraw/references/operations.md#markdown-body-edits).
+[Markdown body workflow](integrations/codex/skills/obsidian-tldraw/references/operations/markdown-body.md#markdown-body-edits).
 When combining tools, give Codex the vault name and the vault-relative path of
 the target drawing.
 
@@ -111,7 +111,7 @@ text. See the [board preview](docs/diagrams/affinity-diagram.webp).
 - [Agent instruction scope](docs/agent-instructions.md): workspace and vault paths, instruction loading, and export preferences.
 - [CLI reference](docs/cli.md): commands, note creation, connection settings, and sessions.
 - [Python API](docs/api.md): shared interface for programmatic callers and future adapters.
-- [Operations and recovery](integrations/codex/skills/obsidian-tldraw/references/operations.md): observation, named edits, SDK scripts, results, and retries.
+- [Operations and recovery](integrations/codex/skills/obsidian-tldraw/references/operations.md) covers observation, named edits, results, and retries. See [SDK scripts](integrations/codex/skills/obsidian-tldraw/references/operations/scripting.md) for custom edits.
 - [Diagramming guidance](integrations/codex/skills/obsidian-tldraw/references/diagramming/index.md): diagram selection and drawing conventions.
 - [tldraw overview](docs/tldraw-overview.md): apps, SDK, formats, tool comparisons, and AI editing.
 - [Skill knowledge map](docs/skill-knowledge-map.md): bundled drawing guidance and when Codex consults it.

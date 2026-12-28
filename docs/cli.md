@@ -129,14 +129,15 @@ choice for the same task. If discovery fails, ask rather than guessing.
 ## Commands and contracts
 
 [Operations and recovery](../integrations/codex/skills/obsidian-tldraw/references/operations.md)
-is the canonical reference for input schemas, observation/pagination, coordinates,
-SDK access, result fields, errors, persistence, and request-ID recovery.
+is the canonical reference for input schemas, observation, pagination, coordinates,
+result fields, errors, persistence, and request-ID recovery. For `batch` and
+`script`, see [SDK access and script results](../integrations/codex/skills/obsidian-tldraw/references/operations/scripting.md).
 
 | Purpose | CLI usage |
 | --- | --- |
 | Vaults and tldraw status | `vaults [--config-dir <folder-name>]`; no `--vault` |
 | Read note prose | `markdown-body <path>` returns the body and whole-file SHA-256 hash. |
-| Update note prose | `markdown-body-update <path> --file-hash <hash> --input <file>` requires all editors and bridge sessions for that note to be closed. See [Markdown body edits](../integrations/codex/skills/obsidian-tldraw/references/operations.md#markdown-body-edits). |
+| Update note prose | `markdown-body-update <path> --file-hash <hash> --input <file>` requires all editors and bridge sessions for that note to be closed. See [Markdown body edits](../integrations/codex/skills/obsidian-tldraw/references/operations/markdown-body.md#markdown-body-edits). |
 | Installed style specification | `style-spec <path> --shape-type <type>`; the document must already be open |
 | Survey the current page | `observe <path> --summary` for shape IDs, types, page bounds, available text and connections |
 | Observe shapes | `observe <path> [--ids <id> ... \| --bounds X Y W H] [--limit N]`; continue with `--offset N --revision <revision> --page-id <currentPageId>` |
@@ -195,7 +196,7 @@ change summary and persistence result. `return {value:42}` yields
 `{"hasValue":true,"value":{"value":42}}`. JSON data is validated and detached
 inside the Store rollback transaction, with limits of 64 KiB UTF-8 and 32 nested
 containers. Invalid/oversized results fail with Store restoration. See
-[script results](../integrations/codex/skills/obsidian-tldraw/references/operations.md#script-results)
+[script results](../integrations/codex/skills/obsidian-tldraw/references/operations/scripting.md#script-results)
 for type restrictions, retained results, and failure recovery.
 
 ## Note creation
@@ -306,7 +307,7 @@ select the CLI in the same app bundle.
 
 On Windows, use `Obsidian.com`; an explicit `Obsidian.exe` is rejected. Discovery
 uses PATH registrations and standard Windows installation locations.
-See [CLI discovery and connection diagnostics](../integrations/codex/skills/obsidian-tldraw/references/operations.md#cli-discovery-and-connection-diagnostics)
+See [CLI discovery and connection diagnostics](../integrations/codex/skills/obsidian-tldraw/references/operations/connection.md#cli-discovery-and-connection-diagnostics)
 for the exact search order, diagnostic codes and timeout contract.
 
 Run `doctor` before the first edit. It reports checks for the CLI executable,
@@ -406,7 +407,7 @@ page. Success returns `revision`, matching `persistence`, and ordered `previews`
 All rendering and save checks finish before writing any file. Rendering, save,
 and revision failures preserve outputs. A filesystem write failure can leave
 earlier images updated. `PREVIEW_WRITE_FAILED` reports completed images and the failed
-path. See [the output and recovery contract](../integrations/codex/skills/obsidian-tldraw/references/operations.md#page-selection-and-multiple-views).
+path. See [the output and recovery contract](../integrations/codex/skills/obsidian-tldraw/references/operations/preview.md#page-selection-and-multiple-views).
 
 ## Repeated local edits
 

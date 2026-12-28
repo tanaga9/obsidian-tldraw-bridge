@@ -9,6 +9,26 @@ import unittest
 from urllib.parse import unquote, urlsplit
 
 ROOT=Path(__file__).resolve().parents[1]
+
+
+def markdown_prose(document):
+    return re.sub(r"```.*?```", "", document.read_text(encoding="utf-8"), flags=re.S)
+
+
+def local_links(document):
+    for target in re.findall(r"(?<!!)\[[^\]]+\]\(([^\s)]+)\)", markdown_prose(document)):
+        url = urlsplit(target)
+        if not url.scheme and not url.netloc:
+            linked = document.parent / unquote(url.path) if url.path else document
+            yield linked.resolve(), unquote(url.fragment)
+
+
+def heading_ids(document):
+    # Skill links use plain ATX headings, with punctuation removed in fragments.
+    headings = re.findall(r"^#{1,6}\s+(.+)$", markdown_prose(document), flags=re.M)
+    return {re.sub(r"[^\w -]", "", heading.strip().lower()).replace(" ", "-") for heading in headings}
+
+
 class PackageTest(unittest.TestCase):
     def test_standalone_plugin(self):
         package=ROOT/"plugins/obsidian-tldraw-bridge"
@@ -50,22 +70,54 @@ class PackageTest(unittest.TestCase):
                     if document in visited:
                         continue
                     visited.add(document)
-                    # References use inline Markdown links; skip code examples.
-                    content=re.sub(r"```.*?```", "", document.read_text(encoding="utf-8"), flags=re.S)
-                    for target in re.findall(r"(?<!!)\[[^\]]+\]\(([^\s)]+)\)", content):
-                        url=urlsplit(target)
-                        if url.scheme or url.netloc or not url.path:
-                            continue
-                        linked=(document.parent/unquote(url.path)).resolve()
+                    for linked, fragment in local_links(document):
                         self.assertIn(skill.resolve(), linked.parents,
-                                      f"Reference escapes Skill: {document}: {target}")
+                                      f"Reference escapes Skill: {document}: {linked}")
                         self.assertTrue(linked.is_file(),
-                                        f"Missing reference: {document}: {target}")
+                                        f"Missing reference: {document}: {linked}")
                         if linked.suffix == ".md":
+                            if fragment:
+                                self.assertIn(fragment, heading_ids(linked), f"{document} -> {linked}")
                             pending.append(linked)
                 documents={p.resolve() for p in (skill/"references").rglob("*.md")}
                 self.assertFalse(documents-visited,
                                  f"References unreachable from SKILL.md: {documents-visited}")
+
+    def test_skill_routes_edits_and_specialized_operations_separately(self):
+        skill = ROOT / "integrations/codex/skills/obsidian-tldraw"
+        direct = {path for path, _ in local_links(skill / "SKILL.md")}
+        core = skill / "references/operations.md"
+        self.assertIn(core, direct)
+        required = {"observe-before-editing", "apply-named-operations", "text-formatting",
+                    "apply-with-a-preview", "exact-records-by-type", "results-and-failure-recovery"}
+        core_ids = heading_ids(core)
+        self.assertFalse(required - core_ids)
+        topics = {
+            "connection": {"vault-enumeration", "cli-discovery-and-connection-diagnostics",
+                           "cli-connection-failures-in-codex"},
+            "sessions": {"session-lifecycle", "show-a-shape-in-obsidian"},
+            "markdown-body": {"markdown-body-edits"},
+            "styles": {"style-discovery"},
+            "images": {"image-insertion"},
+            "preview": {"image-preview", "page-selection-and-multiple-views"},
+            "scripting": {"advanced-sdk-access", "script-results"},
+            "evaluation": {"evaluation-files"},
+        }
+        for topic, expected in topics.items():
+            with self.subTest(topic=topic):
+                guide = core.parent / "operations" / (topic + ".md")
+                self.assertIn(guide, direct)
+                self.assertFalse(expected - heading_ids(guide))
+                self.assertFalse(expected & core_ids)
+
+    def test_repository_links_to_operation_guides(self):
+        for document in [ROOT / "README.md", *(ROOT / "docs").glob("*.md")]:
+            for linked, fragment in local_links(document):
+                if "/references/operations" not in linked.as_posix():
+                    continue
+                self.assertTrue(linked.is_file(), f"{document} -> {linked}")
+                if fragment:
+                    self.assertIn(fragment, heading_ids(linked), f"{document} -> {linked}")
 
 class BuildMetadataTest(unittest.TestCase):
     def prepare_fixture(self, root):

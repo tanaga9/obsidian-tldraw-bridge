@@ -108,7 +108,7 @@ For a standard per-user Windows installation without PATH registration:
 
 For a custom installation, pass `--obsidian` to the bridge or set `OBSIDIAN_CLI`
 in the current shell. The environment variable also works for live scripts that
-have no `--obsidian` option. See [connection diagnostics](../integrations/codex/skills/obsidian-tldraw/references/operations.md#cli-discovery-and-connection-diagnostics).
+have no `--obsidian` option. See [connection diagnostics](../integrations/codex/skills/obsidian-tldraw/references/operations/connection.md#cli-discovery-and-connection-diagnostics).
 
 Before tests that take `--path`, create a dedicated tldraw Markdown test diagram
 using the existing plugin. Their examples assume `Bridge test diagram.md`.
