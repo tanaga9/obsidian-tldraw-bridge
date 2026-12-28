@@ -486,6 +486,7 @@ function capabilities(app) {
       optionalProcessing: ['maxDimension', 'format', 'quality', 'maxBytes'] },
     preview: { formats: ['png', 'webp'], defaultFormat: 'webp', webpQuality: 0.9, afterApply: true, pageSelection: true, multiple: true },
     state: { filter: 'recordType', discriminator: 'typeName' },
+    observationOptions: ['summary', 'includeRichText'],
     textFormatting: { marks: ['bold', 'italic', 'code', 'highlight'], match: 'exact-unique-or-1-based-occurrence',
       lists: ['bullet', 'none'], observationOption: 'includeRichText', separateArrowLabel: true },
     operations: operationFields, coordinates: { observeBounds: 'page', shapePosition: 'parent-local' }, observation: 'dedicated-editor-current-page',
@@ -590,7 +591,10 @@ function namedOperations(operations) {
 function observe(app, args) {
   const session = sessionFor(app, args.path), editor = session.editor
   flushPendingChanges(app, session)
-  if (args.includeRichText !== undefined && typeof args.includeRichText !== 'boolean') throw fault('INVALID_INPUT', 'includeRichText must be a boolean')
+  for (const key of ['summary', 'includeRichText']) {
+    if (args[key] !== undefined && typeof args[key] !== 'boolean') throw fault('INVALID_INPUT', key + ' must be a boolean')
+  }
+  if (args.summary && args.includeRichText) throw fault('INVALID_INPUT', 'Choose summary or includeRichText')
   if (args.revision) assertRevision(app, session, args.revision)
   const limit = args.limit ?? 100, offset = args.offset ?? 0
   if (!Number.isInteger(limit) || limit < 1 || limit > 500 || !Number.isInteger(offset) || offset < 0 || (offset && (!args.revision || !args.pageId))) {
@@ -626,10 +630,14 @@ function observe(app, args) {
     shapes: selected.map(id => {
       const shape = editor.getShape(id)
       const text = editor.getShapeUtil(shape).getText?.(shape)
-      return { id, type: shape.type, parentId: shape.parentId, bounds: shapeBounds(id),
+      const label = typeof text === 'string' ? { text: text.slice(0,2000), textTruncated: text.length > 2000 } : {}
+      const bounds = shapeBounds(id)
+      if (args.summary) return { id, type: shape.type, bounds, ...label }
+      return { id, type: shape.type, parentId: shape.parentId, bounds,
         localPosition: { x: shape.x, y: shape.y },
         localRotation: shape.rotation, opacity: shape.opacity, index: shape.index, isLocked: shape.isLocked,
-        props: Object.fromEntries(['geo','color','fill','dash','size','font','align','verticalAlign'].filter(k => shape.props?.[k] !== undefined).map(k => [k,shape.props[k]])), ...(typeof text === 'string' ? { text: text.slice(0,2000), textTruncated: text.length > 2000 } : {}),
+        props: Object.fromEntries(['geo','color','fill','dash','size','font','align','verticalAlign'].filter(k => shape.props?.[k] !== undefined).map(k => [k,shape.props[k]])),
+        ...label,
         ...(args.includeRichText && shape.props?.richText ? { richText: shape.props.richText } : {}) }
     }),
     bindings: bindings.slice(0,500).map(r => ({ id: r.id, type: r.type, fromId: r.fromId, toId: r.toId, props: r.props })),

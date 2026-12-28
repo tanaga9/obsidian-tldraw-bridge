@@ -46,7 +46,7 @@ class Bridge:
             "language-checkpoint": {"path", "revision", "checkpoint", "full"},
             "open": {"path", "currentPageId", "full"}, "state": {"path", "recordType"}, "saved": {"path"}, "close": {"path"},
             "reveal": {"path", "shapeId"},
-            "observe": {"path", "revision", "pageId", "limit", "offset", "ids", "bounds", "includeRichText"},
+            "observe": {"path", "revision", "pageId", "limit", "offset", "ids", "bounds", "summary", "includeRichText"},
             "apply": {"path", "revision", "pageId", "operations", "full", "preview"}, "batch": {"path", "revision", "operations", "full"},
             "script": {"path", "revision", "code", "full"}, "freehand": {"path", "revision", "drawing", "full"},
             "image-info": {"file", "maxDimension", "format", "quality", "maxBytes"},
@@ -183,8 +183,11 @@ class Bridge:
             if not isinstance(shape_id, str) or not shape_id.startswith("shape:") or not shape_id[6:]:
                 invalid("Specify a shape ID")
         if action == "observe":
-            if 'includeRichText' in args and type(args['includeRichText']) is not bool:
-                invalid('includeRichText must be a boolean')
+            for key in ("summary", "includeRichText"):
+                if key in args and type(args[key]) is not bool:
+                    invalid(f"{key} must be a boolean")
+            if args.get("summary") and args.get("includeRichText"):
+                invalid("Choose summary or includeRichText")
             limit = args.get("limit", 100)
             offset = args.get("offset", 0)
             if type(limit) is not int or not 1 <= limit <= 500 or type(offset) is not int or offset < 0:

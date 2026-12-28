@@ -45,11 +45,14 @@ def parser():
     reveal.add_argument("--shape-id", required=True)
     observe = sub.add_parser("observe", help="Read compact current-page shapes, text, bounds, and connections")
     observe.add_argument("path")
-    observe.add_argument("--revision", help="Required when continuing an observation at an offset")
-    observe.add_argument("--page-id", help="Pin currentPageId when continuing observation")
+    observe.add_argument("--revision", help="Pin the document revision (required with a nonzero offset)")
+    observe.add_argument("--page-id", help="Pin currentPageId (required with a nonzero offset)")
     observe.add_argument("--limit", type=int, default=100)
     observe.add_argument("--offset", type=int, default=0)
-    observe.add_argument("--rich-text", action="store_true", help="Include exact richText documents for the selected shapes")
+    detail = observe.add_mutually_exclusive_group()
+    detail.add_argument("--summary", action="store_true",
+                        help="Show only shape IDs, types, page bounds and text, keeping bindings and pagination")
+    detail.add_argument("--rich-text", action="store_true", help="Include exact richText documents for the selected shapes")
     selection = observe.add_mutually_exclusive_group()
     selection.add_argument("--ids", nargs="+")
     selection.add_argument("--bounds", nargs=4, type=float, metavar=("X", "Y", "W", "H"))
@@ -273,6 +276,8 @@ def _execute(options):
             args["preview"] = preview
     if options.command == "observe":
         args.update(limit=options.limit, offset=options.offset)
+        if options.summary:
+            args['summary'] = True
         if options.rich_text:
             args['includeRichText'] = True
         if options.page_id is not None:

@@ -62,6 +62,12 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
   tab and zooms to the target. `visibleBoundsInView` checks the bounds after
   clipping by ancestor frames. Failures after GUI changes begin report outcome
   `unknown` and `details.revealProgress`. See [Show a shape in Obsidian](cli.md#show-a-shape-in-obsidian).
+- `observe` accepts `summary: true` to limit each shape to `id`, `type`, page-space
+  `bounds` and, when available, `text` and `textTruncated`. Filters, pagination,
+  bindings and page metadata are unchanged. For detail reads, pass the returned
+  `revision` and `currentPageId` as `revision` and `pageId` with the desired `ids`.
+  `summary` and `includeRichText` are mutually exclusive boolean options listed in
+  `capabilities.observationOptions`.
 - `state` accepts optional `recordType` to filter `records` by a registered document
   `typeName`, such as `shape`, `binding`, or `page`. Its revision still covers the
   whole document. A shape and binding can share `type: "arrow"`; use `typeName`

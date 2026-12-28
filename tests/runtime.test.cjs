@@ -1371,6 +1371,68 @@ test('dispatch returns compact saved results by default and full records on requ
   assert.deepEqual(copy(full.changes),copy(compact.changes))
 })
 
+test('summary narrows shape fields and preserves context for pinned detail reads',async()=>{
+  const h=setup(), path='a.md', bounds={x:150,y:260,w:80,h:40}
+  const richText={type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'Label'}]}]}
+  Object.assign(h.editor.getShape('shape:a'),{
+    type:'geo',parentId:'shape:frame',x:50,y:60,rotation:0,opacity:1,index:'a1',isLocked:false,
+    props:{geo:'rectangle',color:'blue',richText},
+  })
+  h.values().push({id:'shape:b',typeName:'shape',type:'arrow',props:{}},
+    {id:'binding:ab',typeName:'binding',fromId:'shape:b',toId:'shape:a',type:'arrow',props:{terminal:'end'}})
+  h.editor.getCurrentPageShapeIds=()=>['shape:b','shape:a']
+  h.editor.getShapePageBounds=id=>id==='shape:a' ? bounds : null
+  h.editor.getShapeUtil=()=>({getText:shape=>shape.id==='shape:a' ? 'Label' : undefined})
+  const options={path,summary:true,limit:1}
+  const first=await h.invoke('observe',options,'overview')
+  const pin={revision:first.revision,pageId:first.currentPageId}
+  assert.equal(first.nextOffset,1)
+  assert.equal(first.total,2)
+  assert.equal(first.bindings[0].fromId,'shape:b')
+  assert.deepEqual(first.shapes,[{id:'shape:a',type:'geo',bounds,text:'Label',textTruncated:false}])
+  const detailed=await h.invoke('observe',{path,limit:1},'normal')
+  assert.deepEqual(first,{...detailed,shapes:first.shapes})
+  assert.ok(JSON.stringify(first).length<JSON.stringify(detailed).length)
+  assert.equal('richText' in detailed.shapes[0],false)
+  const ids=first.shapes.map(s=>s.id)
+  const exact=await h.invoke('observe',{path,ids,...pin,summary:false,includeRichText:true},'detail')
+  assert.deepEqual(exact.shapes[0],{...detailed.shapes[0],richText})
+  assert.deepEqual(exact.shapes[0].localPosition,{x:50,y:60})
+  const next=await h.invoke('observe',{...options,...pin,offset:first.nextOffset},'next')
+  assert.deepEqual(next.shapes,[{id:'shape:b',type:'arrow',bounds:null}])
+  assert.equal(next.nextOffset,null)
+  const region=await h.invoke('observe',{...options,bounds},'region')
+  assert.equal(region.total,1)
+  assert.deepEqual(region.shapes,first.shapes)
+  h.editor.getCurrentPageId=()=> 'page:other'
+  assert.equal((await failedJob(h,'observe',{path,ids,...pin},'page')).code,'PAGE_CONFLICT')
+  h.editor.getCurrentPageId=()=> 'page:a'
+  h.editor.updateDocumentSettings({name:'concurrent edit'})
+  assert.equal((await failedJob(h,'observe',{path,ids,...pin},'edited')).code,'REVISION_CONFLICT')
+  assert.equal((await failedJob(h,'observe',{...options,...pin,offset:1},'stale')).code,'REVISION_CONFLICT')
+})
+
+test('summary retains text and binding truncation warnings for selected IDs',async()=>{
+  const h=setup()
+  h.editor.getShapePageBounds=()=>null
+  h.editor.getShapeUtil=()=>({getText:()=> 'x'.repeat(2001)})
+  for(let i=0;i<501;i++) h.values().push({id:'binding:'+i,typeName:'binding',fromId:'shape:a',toId:'shape:'+i})
+  const result=await h.invoke('observe',{path:'a.md',ids:['shape:a'],summary:true})
+  assert.equal(result.shapes[0].text.length,2000)
+  assert.equal(result.shapes[0].textTruncated,true)
+  assert.equal(result.bindings.length,500)
+  assert.equal(result.bindingsTruncated,true)
+})
+
+test('observe advertises and validates mutually exclusive detail options',async()=>{
+  const h=setup()
+  assert.deepEqual((await h.invoke('capabilities')).observationOptions,['summary','includeRichText'])
+  for(const args of [{summary:1},{summary:null},{includeRichText:'true'},{summary:true,includeRichText:true}]) {
+    const failure=await failedJob(h,'observe',{path:'a.md',...args},JSON.stringify(args))
+    assert.equal(failure.code,'INVALID_INPUT')
+  }
+})
+
 test('observe returns scoped text, page bounds, touching bindings and revision-pinned pagination',async()=>{
   const h=setup()
   h.values().find(r=>r.id==='shape:a').type='geo'

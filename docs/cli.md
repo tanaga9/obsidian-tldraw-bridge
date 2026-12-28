@@ -138,7 +138,8 @@ SDK access, result fields, errors, persistence, and request-ID recovery.
 | Read note prose | `markdown-body <path>` returns the body and whole-file SHA-256 hash. |
 | Update note prose | `markdown-body-update <path> --file-hash <hash> --input <file>` requires all editors and bridge sessions for that note to be closed. See [Markdown body edits](../integrations/codex/skills/obsidian-tldraw/references/operations.md#markdown-body-edits). |
 | Installed style specification | `style-spec <path> --shape-type <type>`; the document must already be open |
-| Compact observation | `observe <path> [--ids <id> ... \| --bounds X Y W H] [--limit N]`; continue with `--offset N --revision <revision> --page-id <currentPageId>` |
+| Survey the current page | `observe <path> --summary` for shape IDs, types, page bounds, available text and connections |
+| Observe shapes | `observe <path> [--ids <id> ... \| --bounds X Y W H] [--limit N]`; continue with `--offset N --revision <revision> --page-id <currentPageId>` |
 | Exact selected text formatting | `observe <path> --ids <id> ... --rich-text` |
 | Partial text formatting | `format-text <path> --revision <revision> --shape-id <id> --text <phrase> --bold --highlight`; use `--italic`, `--code`, or `--no-<mark>` as needed; repeated phrases require `--occurrence N` |
 | Bullet lists | `format-text <path> --revision <revision> --shape-id <id> --list bullet` (or `none`) |
@@ -152,6 +153,20 @@ SDK access, result fields, errors, persistence, and request-ID recovery.
 | Multiple previews | `preview-many <path> --input <outputs.json> [--revision <revision>]`; exports 1–32 views of one saved revision |
 | Check persistence | `saved <path>` |
 | Inspect/release a receipt | `status <request-id>` / `forget <request-id>` |
+
+`--summary` supports the same filters and pagination as ordinary observation.
+It preserves page metadata, bindings and truncation flags. For known targets,
+request details directly. To inspect a summary result before editing, pin the
+detail read to the same revision and page. For example, substitute the returned
+ID, revision and page ID in the second command.
+
+```sh
+python3 bridge.py --vault Documents observe 'Drawings/example.md' --summary
+python3 bridge.py --vault Documents observe 'Drawings/example.md' --ids shape:example --revision '<revision>' --page-id '<currentPageId>'
+```
+
+Use the detailed result's parent-local `localPosition` for moves. Add
+`--rich-text` to a detail read for exact formatting. It excludes `--summary`.
 
 Use a fresh global `--request-id` for each consequential edit. After a timeout,
 inspect its status or repeat the identical request with the same ID. Release

@@ -153,6 +153,19 @@ class SharedApiTest(unittest.TestCase):
                 'code': 'SAVE_UNCONFIRMED', 'message': 'Save pending', 'outcome': 'applied', 'requestId': 'edit-1'})
 
 class InputContractTest(unittest.TestCase):
+    def test_observe_validates_detail_flags_before_connecting(self):
+        factory = Mock()
+        bridge = Bridge('V', client_factory=factory)
+        for options in ({'summary': 'false'}, {'summary': 1}, {'summary': None}, {'includeRichText': 0},
+                        {'summary': True, 'includeRichText': True}):
+            with self.subTest(options=options), self.assertRaises(BridgeError) as failure:
+                bridge.call('observe', {'path': 'a.md', **options})
+            self.assertEqual(failure.exception.code, 'INVALID_INPUT')
+        factory.assert_not_called()
+        args = {'path': 'a.md', 'summary': True, 'includeRichText': False, 'ids': ['shape:a']}
+        bridge.call('observe', args)
+        factory.return_value.call.assert_called_once_with('observe', args, None)
+
     def test_rejects_unknown_fields_and_unpinned_pagination_before_connecting(self):
         factory = Mock()
         bridge = Bridge('V', client_factory=factory)

@@ -136,7 +136,12 @@ return result;
         before = records()
         assert all(before['shape:' + kind]['props']['richText'] == expected() for kind in ('text', 'geo', 'note', 'arrow'))
         original_font_pixels = font_pixels('shape:arrow')
-        observed = cli('observe', note, '--ids', 'shape:geo', '--rich-text')
+        summary = cli('observe', note, '--summary')
+        geo = next(shape for shape in summary['shapes'] if shape['id'] == 'shape:geo')
+        assert {binding['id'] for binding in summary['bindings']} == {'binding:start', 'binding:end'}
+        observed = cli('observe', note, '--ids', geo['id'], '--rich-text',
+                       '--revision', summary['revision'], '--page-id', summary['currentPageId'])
+        assert geo == {key: observed['shapes'][0][key] for key in ('id', 'type', 'bounds', 'text', 'textTruncated')}
         assert observed['shapes'][0]['richText'] == before['shape:geo']['props']['richText']
         cli('preview', note, '--ids', 'shape:frame', '--scale', '.6', '--output', str(directory / 'before.webp'))
         source.write_text(json.dumps([{'op': 'separateArrowLabel', 'id': 'shape:arrow',
@@ -183,7 +188,7 @@ return result;
             client.forget(request)
         print(json.dumps({'pluginVersion': diagnostic['pluginVersion'], 'preview': str(directory / 'after.webp'),
                           'before': str(directory / 'before.webp'), 'passed': ['partial marks in four shape types',
-                          'ambiguous-match rejection', 'list conversion', 'remove/reapply mark', 'rich-text observation',
+                          'ambiguous-match rejection', 'list conversion', 'remove/reapply mark', 'summary to pinned rich-text observation',
                           'separate native arrow label', 'bindings and unrelated records preserved',
                           'saved export revision', 'disk reopen', 'temporary note removed']}, indent=2))
     except BaseException:

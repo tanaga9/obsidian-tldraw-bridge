@@ -28,7 +28,7 @@ These checks do not require a running Obsidian instance. They cover:
 | Area | Expected behavior |
 | --- | --- |
 | Multilingual pages | Read-only per-diagram freshness, content-signature versus presentation changes, asset changes, missing/duplicate identities, source handoff, legacy asset-baseline uncertainty, locale-independent current fingerprints, missing tldraw start markers in index/worktree versions, reviewed checkpoint validation/rollback/persistence/replay, and independent staged/working-tree review. No translation or shape changes from inspection/checkpointing. |
-| Agent operation API | Shared validation before connecting; named edit schemas; scoped, bounded observations and revision-pinned pagination; structured failures and non-executing receipt queries. |
+| Agent operation API | Shared validation before connecting, named edit schemas, scoped observations and revision-pinned pagination. Summary observations retain bindings, truncation flags and page context for pinned detail reads. Structured failures and non-executing receipt queries. |
 | Freehand drawing | Authored curves preserve geometry and pressure through point encoding; closed strokes accept fill and opacity in the same edit. Redraws reset omitted styles and preserve unrelated shapes. Invalid styles, open fills, and targets fail before edits. |
 | Image insertion | PNG/WebP/JPEG bytes are preserved by default. Read-only size reports, opt-in pixel resizing/WebP conversion, optional byte limits and animation protection are checked. Invalid data, ID collisions, and stale revisions/pages do not add records. Asset/shape creation shares a rollback boundary; request replay does not duplicate an insertion. |
 | CLI transport | CLI output is captured in temporary regular files with independent reader/writer positions; concurrent inherited writes preserve the response; completion and timeout do not wait for inherited descendant output handles. Evaluation replies use invocation tokens: a complete matching reply can finish the exchange even when the direct CLI child lingers; that child is reaped after a short exit grace. Partial/unmatched frames still time out, prompt nonzero exits remain failures, and confirmed undefined preserves missing_ok and payload cleanup. A short, shell-free argv bootstrap reads a closed UTF-8 evaluation file; code size and content do not expand argv. Receiver cleanup failure does not block evaluation; pre-launch failures discard unsent files and final timeout diagnostics list all tracked remaining files. Acknowledged returns also trigger sender cleanup, while uncertain delivery retains unread files. Missing initial output can be recovered by polling. UTF-8 process responses, input files/stdin (with or without a UTF-8 BOM), and JSON stdout/stderr preserve Unicode independently of the locale. Invalid response encoding retains unknown outcome and request identity. |
@@ -348,7 +348,8 @@ python3 tests/live_rich_text.py --vault obsidian-tldraw-bridge
 Choose the registered vault explicitly. Uses an isolated runtime and a disposable
 note in `workspace/drawings/`. Exercises the real CLI adapter and Obsidian transport
 for partial bold/italic/code/highlight, ambiguous-match rejection, mark removal,
-whole-label bullet-list conversion, exact rich-text observation, and arrow-label
+whole-label bullet-list conversion, summary followed by a revision- and page-pinned
+rich-text observation, and arrow-label
 separation. Asserts expected rich-text documents, including the unformatted first
 match and mark/list removal, and checks effective font size before/after label
 separation. Checks that arrow bindings and unrelated shapes survive, the export

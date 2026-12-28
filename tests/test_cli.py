@@ -336,8 +336,25 @@ class TextFormattingCommandTest(unittest.TestCase):
                 self.assertEqual(main(['--vault', 'V', 'format-text', 'a.md', '--revision', 'r', '--shape-id', 'shape:a', *flags]), 1)
                 client.assert_not_called()
 
+    def test_observe_summary_forwards_scope_and_pagination(self):
+        with patch('obsidian_tldraw_bridge.cli.Client') as client, contextlib.redirect_stdout(io.StringIO()):
+            client.return_value.call.return_value = {}
+            self.assertEqual(main(['--vault', 'V', 'observe', 'a.md', '--summary', '--bounds', '-5', '0', '40', '50',
+                                   '--limit', '10', '--offset', '10', '--revision', 'r', '--page-id', 'page:a']), 0)
+            client.return_value.call.assert_called_once_with('observe', {
+                'path': 'a.md', 'summary': True, 'bounds': {'x': -5, 'y': 0, 'w': 40, 'h': 50},
+                'limit': 10, 'offset': 10, 'revision': 'r', 'pageId': 'page:a'}, None)
+
+    def test_observe_summary_and_rich_text_are_exclusive(self):
+        with patch('obsidian_tldraw_bridge.cli.Client') as client, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                main(['--vault', 'V', 'observe', 'a.md', '--summary', '--rich-text'])
+            self.assertEqual(error.exception.code, 2)
+            client.assert_not_called()
+
     def test_observe_can_include_exact_rich_text(self):
         with patch('obsidian_tldraw_bridge.cli.Client') as client, contextlib.redirect_stdout(io.StringIO()):
             client.return_value.call.return_value = {}
             self.assertEqual(main(['--vault', 'V', 'observe', 'a.md', '--ids', 'shape:a', '--rich-text']), 0)
-            self.assertTrue(client.return_value.call.call_args.args[1]['includeRichText'])
+            client.return_value.call.assert_called_once_with('observe', {
+                'path': 'a.md', 'ids': ['shape:a'], 'limit': 100, 'offset': 0, 'includeRichText': True}, None)

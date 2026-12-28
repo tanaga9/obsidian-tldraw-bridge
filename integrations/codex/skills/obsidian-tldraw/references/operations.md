@@ -301,22 +301,26 @@ an evaluation file manually: it may contain an edit with a retained request ID.
 
 ## Observe before editing
 
-`observe <path>` reads the dedicated Editor's current page without changing the
-GUI selection or viewport. It returns revision, page IDs/names, shape IDs/types,
-text, common style props, parent IDs, page-space bounds, parent-local position
-(`localPosition.x`/`y`), local rotation, z-order,
-and bindings touching the returned shapes. It does not report human GUI selection.
-Add `--rich-text` (API `includeRichText: true`) to include exact `richText`
-documents for the selected shapes, without loading the entire document's records.
+`observe <path>` reads the dedicated Editor's current page. It leaves the GUI
+selection and viewport unchanged and does not report human selection. All modes
+return revision, page IDs/names and bindings touching the returned shapes.
 
-Use `--ids <id> ...` or `--bounds X Y W H` to narrow the view. Results default to
-100 shapes, with `--limit` up to 500. Follow `nextOffset` using `--offset` and the
-same `--revision` and `--page-id <currentPageId>`; restart observation after a revision conflict. Text is limited
-to 2,000 characters per shape (`textTruncated`); bindings are limited to 500
-(`bindingsTruncated`). Use `state` for complete records. A binding endpoint may
-lie outside the returned subset. Shape `x`/`y` in edits are parent-local SDK
-coordinates, matching `localPosition`. For a position update, use that field
-instead of loading full records. Observation bounds and preview bounds are page coordinates.
+- To survey a page or find targets, use `--summary` (API `summary: true`). Each
+  shape includes ID, type, page-space bounds and available text with its truncation flag.
+- For known targets or regions, go straight to `--ids <id> ...` or `--bounds X Y W H`.
+  Use normal observation for parent IDs, local rotation, z-order, opacity, locks
+  and common styles. For page-wide style changes, read the relevant details directly.
+  Before moving shapes, get parent-local `localPosition.x`/`y` for edit coordinates.
+  Observation and preview bounds are in page coordinates.
+- For exact formatting, use `--ids <id> ... --rich-text` (API `includeRichText: true`).
+  This cannot be combined with `--summary`.
+
+Pin detail reads to the summary with `--revision <revision> --page-id <currentPageId>`.
+Restart observation on a revision or page conflict. Check `nextOffset` (100 shapes
+by default, `--limit` up to 500). Continue with `--offset`, the same filters, mode,
+revision and page ID as needed. Fetch relevant endpoints outside the subset.
+Check `textTruncated` (2,000 characters) and `bindingsTruncated` (500 bindings).
+Use `state --record-type shape` or `binding` when complete records are needed.
 
 ## Apply named operations
 
