@@ -36,11 +36,12 @@ function fixture(t) {
           }
           if(action==='select') pages.set(args.path,args.page);
           if(action==='script') new Function('editor','app',args.code)({getCurrentPageId:()=>pages.get(args.path)},app);
+          if(action==='echo') job.result=args.result;
           if(action==='close') {
             if(app.unsaved || app.blockClose===args.path) {job.status='failed';job.error='Timed out waiting for Markdown persistence';job.failure={code:'ENOENT',outcome:'not_applied'};}
             else {documents.delete(args.path);app.documents.delete(args.path);pages.delete(args.path);app.events.push('close-${version}');job.result={closed:true};}
           }
-          if(action==='structured-failure') {job.status='failed';job.error='save unavailable';job.failure={code:'SAVE_UNCONFIRMED',message:job.error,outcome:'applied',details:{revision:'after-edit'}};}
+          if(action==='structured-failure') {job.status='failed';job.error='save unavailable';job.failure={code:'SAVE_UNCONFIRMED',message:job.error,outcome:'applied',details:{revision:'after-edit',request:'nested detail'}};}
           if(action==='edit') {app.edits++;job.result={version:${version},edits:app.edits,page:pages.get(args.path)};}
           jobs.set(id,job);return JSON.stringify(job);
         },
@@ -62,6 +63,62 @@ function fixture(t) {
   write(1)
   return {filename,app,write,run}
 }
+
+test('large inputs stay out of dispatch, poll and replay without weakening deduplication', async t => {
+  const {app, filename, run} = fixture(t)
+  const id = 'measure'
+  const args = {path:'a.md', src:'data:image/png;base64,' + Buffer.alloc(1024 * 1024).toString('base64')}
+  const dispatch = () => loader.dispatch(app, filename, 'edit', args, id)
+  const poll = () => loader.poll(app, filename, id)
+  const rejectChanged = () => assert.throws(
+    () => loader.dispatch(app, filename, 'edit', {...args, src:'different'}, id),
+    {code:'REQUEST_ID_REUSED', outcome:'not_applied'})
+  const running = JSON.stringify({id, status:'running'})
+  for (const reply of [dispatch(), poll(), dispatch()]) {
+    assert.equal(Buffer.byteLength(reply), Buffer.byteLength(running))
+    assert.deepEqual(JSON.parse(reply), {id, status:'running'})
+  }
+  rejectChanged()
+  const result = await run('edit', args, id)
+  assert.deepEqual(result, {version:1, edits:1})
+  for (const reply of [poll(), dispatch()]) {
+    assert.ok(Buffer.byteLength(reply) < 200)
+    assert.deepEqual(JSON.parse(reply), {id, status:'complete', result})
+  }
+  rejectChanged()
+  assert.equal(app.edits, 1)
+})
+
+test('only the top-level request is omitted from completed and failed replies', async t => {
+  const {app, filename, run} = fixture(t)
+  const result = {request:'user value', nested:{request:'日本語'}}
+  await run('echo', {result}, 'ok')
+  await assert.rejects(run('structured-failure', {}, 'bad'), /save unavailable/)
+  const failure = {code:'SAVE_UNCONFIRMED', message:'save unavailable', outcome:'applied',
+    details:{revision:'after-edit', request:'nested detail'}}
+  for (const [action, args, expected] of [
+    ['echo', {result}, {id:'ok', status:'complete', result}],
+    ['structured-failure', {}, {id:'bad', status:'failed', error:failure.message, failure}],
+  ]) {
+    assert.deepEqual(JSON.parse(loader.poll(app, filename, expected.id)), expected)
+    assert.deepEqual(JSON.parse(loader.dispatch(app, filename, action, args, expected.id)), expected)
+  }
+})
+
+test('legacy receipts keep their request internally across reload and replay', async t => {
+  const {app, filename, write, run} = fixture(t)
+  const legacy = require(filename), args = {path:'legacy.md'}, id = 'legacy-edit'
+  const original = JSON.parse(legacy.dispatch(app, 'edit', args, id))
+  assert.equal(original.request, JSON.stringify(['edit', args]))
+  write(2)
+  assert.equal((await run('doctor')).version, 2)
+  const expected = {id, status:'complete', result:original.result}
+  assert.deepEqual(JSON.parse(loader.poll(app, filename, id)), expected)
+  assert.deepEqual(JSON.parse(loader.dispatch(app, filename, 'edit', args, id)), expected)
+  assert.throws(() => loader.dispatch(app, filename, 'edit', {path:'other.md'}, id), /another request/)
+  assert.deepEqual(JSON.parse(legacy.poll(app, id)), original)
+  assert.equal(app.edits, 1)
+})
 
 test('capacity errors list retained receipts and preserve replay',async t=>{
   const h=fixture(t)

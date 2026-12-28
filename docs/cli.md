@@ -151,6 +151,11 @@ inspect its status or repeat the identical request with the same ID. Release
 completed receipts with `forget`; explicit IDs occupy the 128-receipt capacity
 until forgotten or Obsidian restarts.
 
+The loader keeps the original input for replay checks. Its dispatch and poll
+responses omit the top-level `request` field, so polling does not repeatedly
+transfer large inputs such as image data. Results and failure details are
+returned intact, including any nested fields named `request`.
+
 `format-text` compiles to one ordinary `apply` request, including revision/page
 checks, rollback, saving, retained replay, `--full`, and the same `--preview-*`
 options. It preserves formatting outside the matched phrase. List conversion

@@ -31,6 +31,12 @@ function retained(ctx, app, id) {
   return null
 }
 
+// Keep the serialized input for replay checks. Only omit the receipt's own
+// request field so results and failure details can still contain that key.
+function serializeReceipt({ request, ...receipt }) {
+  return JSON.stringify(receipt)
+}
+
 async function invoke(runtime, app, action, args) {
   const id = `loader-${crypto.randomUUID()}`
   runtime.dispatch(app, action, args, id)
@@ -94,11 +100,14 @@ module.exports = {
     if (ctx.jobs.has(id)) {
       const job = ctx.jobs.get(id)
       if (job.request !== request) throw Object.assign(new Error('Job id already used for another request'), { code: 'REQUEST_ID_REUSED', outcome: 'not_applied' })
-      return JSON.stringify(job)
+      return serializeReceipt(job)
     }
     // Receipts from before the update still own their ids, including running jobs.
     const previous = retained(ctx, app, id)
-    if (previous) return previous.runtime.dispatch(app, action, args, id)
+    if (previous) {
+      const replay = previous.runtime.dispatch(app, action, args, id)
+      return serializeReceipt(JSON.parse(replay))
+    }
     if ([...ctx.jobs.values()].some(job => job.status === 'running')) throw Object.assign(new Error('CLI job still running'), { code: 'RUNTIME_BUSY', outcome: 'not_applied' })
     if (ctx.jobs.size >= 128) throw Object.assign(new Error('Receipt capacity reached: use the CLI forget command to release completed request ids'), {
       code: 'RECEIPT_CAPACITY', outcome: 'not_applied', details: {
@@ -122,13 +131,13 @@ module.exports = {
           ...(error?.details ? { details: error.details } : {}) }
       }
     )
-    return JSON.stringify(job)
+    return serializeReceipt(job)
   },
   poll(app, filename, id) {
     const ctx = context(app, filename)
     const job = ctx.jobs.get(id) || retained(ctx, app, id)?.job
     if (!job) throw Object.assign(new Error('Unknown CLI job'), { code: 'REQUEST_NOT_FOUND', outcome: 'unknown' })
-    return JSON.stringify(job)
+    return serializeReceipt(job)
   },
   forget(app, filename, id) {
     const ctx = context(app, filename)

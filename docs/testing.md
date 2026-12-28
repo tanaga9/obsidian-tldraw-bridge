@@ -47,6 +47,11 @@ These checks do not require a running Obsidian instance. They cover:
 | Runtime updates | Open sessions defer source replacement; all normal requests continue on the existing runtime. Updates do not capture, close or reopen documents. Explicit close still checks persistence; missing-file closure failures do not block diagnostics or unrelated work. Doctor reports pending updates. After every session has been explicitly closed, the next new request validates and loads the latest source. Source reversion clears deferral; unreadable source keeps the loaded runtime usable. Retained request IDs remain deduplicated, including legacy receipts. Busy runtimes and invalid initial/replacement exports cannot cause session disposal. |
 | Packaging | The bundled CLI runs outside the source checkout, references resolve, and generated plugin files match canonical sources. Builders preserve UTF-8 source bytes, generate the manifest with LF line endings, and exclude `.DS_Store` recursively; metadata differences are ignored during consistency checks while real source changes are still detected. |
 
+The loader tests use a 1 MiB input to check that dispatch and poll responses
+omit the serialized request, including on replay. They also check legacy
+receipts, changed-input rejection, and nested `request` fields in results and
+failure details.
+
 CLI response tests cover LF and CRLF framing while preserving U+0085, U+2028,
 and U+2029 inside JSON strings, including dispatch, result polling, and retained
 request status.
@@ -119,10 +124,13 @@ python3 tests/live_transport.py --vault Documents
 ```
 
 Pass `--obsidian <official-CLI-executable>` when explicit CLI selection is needed.
-Creates its own temporary note and verifies a large Unicode `apply` payload and
+Uses isolated loader and runtime copies to avoid cached code. Creates its own
+temporary note and verifies a large Unicode `apply` payload and
 script containing quotes, newlines and backslashes, saved records, recovery after
 lost dispatch output, retained-ID replay, changed-request rejection, and short CLI
-bootstrap arguments. Removes its temporary note, session and consumed evaluation
+bootstrap arguments. Checks that the script's dispatch, poll, replay and status
+responses omit the original request before Python filters them.
+Removes its temporary note, session and consumed evaluation
 files. This opt-in check requires a running Obsidian instance and supported tldraw;
 it is separate from the automated Node-based transport checks.
 

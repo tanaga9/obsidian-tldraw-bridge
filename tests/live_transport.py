@@ -4,8 +4,10 @@ import base64
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from unittest.mock import patch
@@ -38,7 +40,14 @@ def invoke(argv, **kwargs):
     return run(argv, **kwargs)
 
 
-with patch('obsidian_tldraw_bridge.obsidian.Client._run_cli', side_effect=invoke):
+with tempfile.TemporaryDirectory(prefix='bridge-live-transport-') as directory, \
+        patch('obsidian_tldraw_bridge.obsidian.Client._run_cli', side_effect=invoke):
+    # Obsidian caches the loader by filename until restart.
+    runtime, loader = Path(directory) / 'bridge.cjs', Path(directory) / 'loader.cjs'
+    shutil.copy(c.module, runtime)
+    shutil.copy(Path(c.module).with_name('loader.cjs'), loader)
+    c.module = str(runtime)
+    c._runtime = lambda: (f'require({json.dumps(str(loader))})', json.dumps(c.module))
     try:
         create_attempted = True
         opened = c.call('create', {'path': requested}, create_id)
@@ -63,21 +72,23 @@ with patch('obsidian_tldraw_bridge.obsidian.Client._run_cli', side_effect=invoke
             {'id': shape_id, 'type': 'geo', 'props': {'color': 'blue'}}]) + ');'
         arguments = {'path': actual, 'revision': state['revision'], 'code': code}
         evaluate = c.evaluate
-        lost = [False]
+        replies = []
         def lose_dispatch_output(source, missing_ok=False, **kwargs):
             result = evaluate(source, missing_ok, **kwargs)
-            if '.dispatch(app,' in source and not lost[0]:
-                lost[0] = True
-                return None
+            if '.dispatch(app,' in source or '.poll(app,' in source:
+                # Inspect the response before Client.status strips legacy requests.
+                replies.append(result)
+                if len(replies) == 1 and '.dispatch(app,' in source:
+                    return None
             return result
-        c.evaluate = lose_dispatch_output
-        try:
+        with patch.object(c, 'evaluate', side_effect=lose_dispatch_output):
             edited = c.call('script', arguments, edit_id)
-        finally:
-            c.evaluate = evaluate
-        assert lost[0] and edited['persistence']['saved']
-        assert c.call('script', arguments, edit_id) == edited
-        assert c.status(edit_id)['result'] == edited
+            assert edited['persistence']['saved']
+            assert c.call('script', arguments, edit_id) == edited
+            assert c.status(edit_id)['result'] == edited
+        assert replies[0] == {'id': edit_id, 'status': 'running'}
+        assert all(reply['id'] == edit_id and 'request' not in reply for reply in replies)
+        assert replies[-1]['status'] == 'complete' and replies[-1]['result'] == edited
         try:
             c.call('script', dict(arguments, code=code + ';'), edit_id)
             raise AssertionError('Changed request accepted under retained ID')
@@ -85,7 +96,7 @@ with patch('obsidian_tldraw_bridge.obsidian.Client._run_cli', side_effect=invoke
             assert error.code == 'REQUEST_ID_REUSED' and error.outcome == 'not_applied'
         assert c.call('observe', {'path': actual, 'ids': [shape_id]})['shapes'][0]['props']['color'] == 'blue'
         print(json.dumps({'largeApply': True, 'scriptUtf8Bytes': len(code.encode('utf-8')),
-                          'lostResponseRecovered': True, 'replayPreserved': True,
+                          'lostResponseRecovered': True, 'replayPreserved': True, 'compactReceipts': True,
                           'changedRequestRejected': True, 'maxBootstrapCharacters': max(lengths)}))
     finally:
         # The chosen path is unique to this run. Close persistence before deletion.
