@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -17,6 +18,7 @@ class SharedApiTest(unittest.TestCase):
         bridge = Bridge('V', client_factory=factory)
         output = str(Path.cwd() / 'review.webp')
         for preview in (None, [], {}, {'output': None}, {'output': True}, {'output': str(Path.cwd())},
+                        {'output': 'a.md'}, {'output': output, 'format': 'png'},
                         {'output': output, 'path': 'other.md'},
                         {'output': output, 'revision': 'stale'},
                         {'output': output, 'format': 'png', 'quality': .9},
@@ -232,6 +234,44 @@ class LanguageActionsTest(unittest.TestCase):
 
 
 class PreviewViewsTest(unittest.TestCase):
+    def test_read_only_output_is_rejected_before_connecting(self):
+        factory = Mock()
+        bridge = Bridge('V', client_factory=factory)
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / 'locked.webp'
+            target.write_bytes(b'original')
+            preview = {'output': str(target)}
+            target.chmod(0o444)
+            try:
+                for action, args in [('preview', preview), ('preview-many', {'outputs': [preview]}),
+                                     ('apply', {'revision': 'r', 'operations': [], 'preview': preview})]:
+                    with self.subTest(action=action):
+                        with self.assertRaises(BridgeError) as error:
+                            bridge.call(action, {'path': 'a.md', **args})
+                        self.assertEqual(error.exception.code, 'INVALID_INPUT')
+                        self.assertEqual(error.exception.outcome, 'not_applied')
+            finally:
+                target.chmod(0o600)
+            with patch('os.access', return_value=False), self.assertRaises(BridgeError):
+                bridge.call('preview', {'path': 'a.md', **preview})
+            self.assertEqual(target.read_bytes(), b'original')
+        factory.assert_not_called()
+
+    def test_many_rejects_case_and_unicode_aliases_only_in_the_same_directory(self):
+        factory = Mock()
+        bridge = Bridge('V', client_factory=factory)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'other').mkdir()
+            for a, b in [('slide.png', 'SLIDE.PNG'), ('Café.png', 'CAFE\u0301.png')]:
+                outputs = [{'format': 'png', 'output': str(root / name)} for name in (a, b)]
+                with self.subTest(names=(a, b)), self.assertRaisesRegex(BridgeError, 'distinct'):
+                    bridge.call('preview-many', {'path': 'a.md', 'outputs': outputs})
+            factory.assert_not_called()
+            outputs = [{'output': str(root / name)} for name in ('slide.webp', 'other/SLIDE.WEBP')]
+            bridge.call('preview-many', {'path': 'a.md', 'outputs': outputs})
+            factory.assert_called_once()
+
     def test_cli_and_api_share_page_and_many_preview_options(self):
         output = str(Path.cwd() / 'page.webp')
         outputs = [{'pageId': 'page:b', 'output': output, 'ids': ['shape:b'], 'scale': 2}]
@@ -258,6 +298,7 @@ class PreviewViewsTest(unittest.TestCase):
         bridge = Bridge('V', client_factory=factory)
         good = {'pageId': 'page:b', 'output': str(Path.cwd() / 'page.webp')}
         for outputs in (None, {}, [], [good] * 33, [good, good], [None],
+                        [good, {'output': 'a.md'}], [{**good, 'format': 'png'}],
                         [{**good, 'path': 'other.md'}], [{**good, 'revision': 'override'}],
                         [{**good, 'pageId': 'shape:a'}], [{**good, 'scale': 0}],
                         [{**good, 'format': 'png', 'quality': .9}],

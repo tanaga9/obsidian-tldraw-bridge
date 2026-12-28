@@ -49,6 +49,9 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
 - `call(action, args, request_id=None)` returns a JSON-compatible result. Actions
   include `capabilities`, `style-spec`, `doctor`, `create`, `markdown-body`, `markdown-body-update`, `open`, `reveal`, `observe`, `state`, `apply`,
   `batch`, `script`, `language-status`, `language-checkpoint`, `freehand`, `image-info`, `insert-image`, `saved`, `preview`, `preview-many`, and `close`.
+- On `CREATE_INCOMPLETE`, inspect `details.cause` and `details.recovery`.
+  If `details.sessionPath` exists, pass it to `state` to recover the registered
+  editor's records. A rename can make this differ from `details.path`.
 - `markdown-body` takes `{path}` and returns `{path, body, fileHash}`. To replace the prose, close the note’s editors and bridge session, then call `markdown-body-update` with `{path, body, fileHash}` using the hash from the read. A nonempty `body` must end with a newline (for example, `"Example\n"`). On `BODY_CONFLICT`, read the current body and reconcile the changes before submitting another update.
 - `reveal` takes `{path, shapeId}` for an open session and returns
   `{path, shapeId, pageId, visibleBoundsInView}`. It opens or activates the GUI
@@ -59,6 +62,12 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
   `typeName`, such as `shape`, `binding`, or `page`. Its revision still covers the
   whole document. A shape and binding can share `type: "arrow"`; use `typeName`
   to distinguish them. Unknown record types fail rather than silently returning none.
+- A change to an open note's path or file identity raises `DOCUMENT_PATH_CONFLICT`
+  on edits, exports, save checks and close. Check `details.reason` (`moved`,
+  `missing`, or `replaced`), `details.path` and `details.currentPath` (nullable).
+  The outcome is `not_applied` before mutation or `applied` if detected while
+  verifying an edit. Preserve in-memory records with `state` at the old path.
+  Its optional `fileConflict` flags a recovery snapshot without synchronization.
 - `style-spec` takes `path` and `shapeType` for an already-open document. It
   reports installed style enums, separate SDK/shape defaults and current creation
   styles with per-field availability/source; it does not edit or save the note.
@@ -95,15 +104,20 @@ Choose a fresh request ID per intended edit and reuse it only with identical arg
 - `preview` accepts `format` (`webp` by default, or explicit `png`) and optional WebP
   `quality` (0–1, default 0.9), alongside its selection, scale, revision and output
   options. Optional `pageId` selects the export page without changing the selected
-  page; IDs and bounds refer to that page. Format is explicit, not inferred from the output filename. The result
+  page; IDs and bounds refer to that page. Output paths must end in
+  `.webp` by default or `.png` with `format="png"` (case insensitive). Existing
+  destinations must be writable regular files without symbolic or hard links. These
+  checks also apply to `apply.preview` and `preview-many`. The result
   includes `format`, `path`, logical `width`/`height`, the exported `pageId`, and the captured `revision`.
 - `preview-many` takes `path`, optional `revision`, and `outputs`: 1–32 preview
   option objects (`output` required, optional `pageId`, selectors, scale, format,
-  and quality). It renders all images and verifies the saved document before
+  and quality). Within one directory, output names must be distinct after
+  Unicode normalization and case conversion on all platforms. The bridge
+  renders all images and verifies the saved document before
   writing files. Returns `revision`, `persistence`, and ordered `previews` for
   that revision. The selected page is restored even on failure. Render, save,
-  and revision failures preserve output files. Sequential file writes can fail
-  partially: `PREVIEW_WRITE_FAILED` reports completed `details.previews` and
+  and revision failures preserve output files. Each file is replaced atomically. Earlier replacements can succeed
+  before a later failure. `PREVIEW_WRITE_FAILED` reports completed `details.previews` and
   `details.failedPath` with outcome `unknown`. See [multiple views](../integrations/codex/skills/obsidian-tldraw/references/operations.md#page-selection-and-multiple-views).
 - Failures raise `BridgeError`; `as_dict()` exposes the same fields as CLI `error` objects.
 

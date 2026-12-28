@@ -30,6 +30,7 @@ def run(vault):
     client = Client(vault, timeout=120)
     identity = uuid.uuid4().hex
     paths = ['Bridge migration ' + identity + suffix + '.md' for suffix in ('-deleted', '-healthy', '-new')]
+    moved = 'Bridge migration ' + identity + '-moved.md'
     created = []
     original = None
     pending = None
@@ -105,6 +106,18 @@ def run(vault):
         shutil.copy(client.module, runtime)
         shutil.copy(Path(client.module).with_name('loader.cjs'), loader)
         source = runtime.read_text(encoding='utf-8')
+        # A recreated note has a different identity. Only this isolated test copy
+        # may dispose its own deleted fixture after verifying the recovery snapshot.
+        entry = 'async function execute(app, action, args) {'
+        assert source.count(entry) == 1
+        source = source.replace(entry, entry + '''
+  if (action === 'dispose-deleted-fixture') {
+    const session = sessionFor(app, ''' + json.dumps(paths[0]) + ''')
+    if (fileConflict(app, session)?.details.reason !== 'missing' || revision(session.editor) !== args.revision)
+      throw new Error('Unexpected fixture state during cleanup')
+    return disposeSession(app, session)
+  }
+''')
         def write(version):
             runtime.write_text(source.replace('return {vault: app.vault.getName(),',
                 'return {runtimeTestVersion: ' + str(version) + ', vault: app.vault.getName(),'), encoding='utf-8')
@@ -114,7 +127,7 @@ def run(vault):
         try:
             initial = call('doctor')
             assert not initial['documents'] and initial['runtimeTestVersion'] == 1, initial
-            (evidence / 'manifest.json').write_text(json.dumps({'vault': vault, 'paths': paths}), encoding='utf-8')
+            (evidence / 'manifest.json').write_text(json.dumps({'vault': vault, 'paths': paths, 'moved': moved}), encoding='utf-8')
             for path in paths[:2]:
                 created.append(path)  # Includes a note retained after initialization failure.
                 result = call('create', {'path': path}, 'create-' + path)
@@ -128,6 +141,25 @@ def run(vault):
                 'vault': vault, 'paths': paths, 'state': before, 'markdown': original,
             }, ensure_ascii=False), encoding='utf-8')
             detach_test_tabs()
+            vault_task('await app.vault.rename(app.vault.getAbstractFileByPath(' + json.dumps(paths[0])
+                       + '), ' + json.dumps(moved) + ')')
+            try:
+                for action in ('saved', 'apply'):
+                    try:
+                        call(action, {'path': paths[0], 'revision': before['revision'],
+                                      'operations': [{'op': 'deleteShapes', 'ids': ['shape:retained-' + identity]}]})
+                        raise AssertionError('Renamed file accepted an old-path request')
+                    except BridgeError as error:
+                        assert error.code == 'DOCUMENT_PATH_CONFLICT' and error.outcome == 'not_applied', error.as_dict()
+                        assert error.details['currentPath'] == moved, error.as_dict()
+                recovery = call('state', {'path': paths[0]})
+                assert recovery['fileConflict']['details']['reason'] == 'moved'
+                assert recovery['records'] == before['records']
+            finally:
+                if not pending:
+                    vault_task('await app.vault.rename(app.vault.getAbstractFileByPath(' + json.dumps(moved)
+                               + '), ' + json.dumps(paths[0]) + ')')
+            assert call('saved', {'path': paths[0]})['revision'] == before['revision']
             vault_task('await app.vault.delete(app.vault.getAbstractFileByPath(' + json.dumps(paths[0]) + '))')
             write(2)
             update_written = True
@@ -142,7 +174,7 @@ def run(vault):
                 call('close', {'path': paths[0]})
                 raise AssertionError('Missing-file session closed without persistence')
             except BridgeError as error:
-                assert error.code == 'ENOENT', error.as_dict()
+                assert error.code == 'DOCUMENT_PATH_CONFLICT' and error.details['reason'] == 'missing', error.as_dict()
             assert call('doctor')['runtimeTestVersion'] == 1
             healthy = call('state', {'path': paths[1]})
             assert healthy['records'] == healthy_before['records']
@@ -167,14 +199,14 @@ def run(vault):
                 print('Cleanup stopped: inspect the recorded request or evaluation before continuing.',
                       file=sys.stderr, flush=True)
             else:
-                # Restore only our own deleted test note so normal close can verify persistence.
                 detach_test_tabs()
-                if original is not None:
-                    vault_task('if(!app.vault.getAbstractFileByPath(' + json.dumps(paths[0]) + ')) await app.vault.create('
-                               + json.dumps(paths[0]) + ',' + json.dumps(original) + ')')
                 status = call('doctor')
                 for path in created:
                     if path in status['documents']:
+                        if path == paths[0] and original is not None and not client.evaluate(
+                                'JSON.stringify(!!app.vault.getAbstractFileByPath(' + json.dumps(path) + '))'):
+                            call('dispose-deleted-fixture', {'revision': before['revision']})
+                            continue
                         call('close', {'path': path})
                     vault_task('const file=app.vault.getAbstractFileByPath(' + json.dumps(path)
                                + '); if(file) await app.vault.delete(file)')

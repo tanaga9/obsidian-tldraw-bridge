@@ -69,7 +69,7 @@ def parser():
         flags.add_argument('--no-' + mark, dest=mark, action='store_const', const=False)
     text.add_argument('--list', choices=('bullet', 'none'), help='Convert the entire label to/from a simple bullet list')
     for edit_parser in (apply, text):
-        edit_parser.add_argument("--preview-output", help="After saving, export this edit's revision for visual inspection")
+        edit_parser.add_argument("--preview-output", help="After saving, export to .webp or .png matching --preview-format")
         preview_region = edit_parser.add_mutually_exclusive_group()
         preview_region.add_argument("--preview-ids", nargs="+", help="Export these shapes; include affected connections and context")
         preview_region.add_argument("--preview-bounds", nargs=4, type=float, metavar=("X", "Y", "W", "H"))
@@ -122,7 +122,7 @@ def parser():
     previews.add_argument("--input", required=True, help="JSON array of preview options, or - for stdin")
     preview = sub.add_parser("preview")
     preview.add_argument("path")
-    preview.add_argument("--output", required=True)
+    preview.add_argument("--output", required=True, help="Use .webp by default or .png with --format png")
     preview.add_argument("--revision")
     preview.add_argument("--page-id", help="Export this page without changing the selected page")
     region = preview.add_mutually_exclusive_group()

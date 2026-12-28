@@ -37,11 +37,11 @@ These checks do not require a running Obsidian instance. They cover:
 | Style discovery | Document-specific installed StyleProps, enum extensions, separate defaults and next-shape styles; unavailable/unsupported/empty distinctions; no edits, history marks or file writes. |
 | Script results | Detached JSON data in compact/full results; UTF-8 byte/depth limits; invalid-result rollback without getter/toJSON execution; persistence failure details, explicit-ID replay and CLI output recovery. |
 | Result handling | Edits default to compact net change counts over document records; full output is available explicitly, and state remains inspectable. Automatic receipts are released; explicit request IDs retain their results. Cleanup failures do not hide successful operations. |
-| Note creation | Plugin-generated Markdown, existing-path and traversal rejection, saved editable session, retained creation after initialization failure, and request replay without duplicate creation. A live Editor avoids opening GUI tabs. Initialization does not override a user tab switch or reopen a closed tab; captured SDK construction data remains usable after the seed tab closes. |
+| Note creation | Plugin-generated Markdown, existing-path and traversal rejection, saved editable session, retained creation after initialization failure, and request replay without duplicate creation. Recovery after a rename uses the current file before registration and the original session path after registration. A live Editor avoids opening GUI tabs. Initialization does not override a user tab switch or reopen a closed tab; captured SDK construction data remains usable after the seed tab closes. |
 | Revisions and persistence | All SDK document-scope records participate in revision and persistence checks. Session records do not affect the revision. Pending GUI/source/shared notifications are reconciled before reads and revision checks without waiting for animation frames. Edits superseded during persistence return SAVE_CONFLICT; previews reject queued GUI changes during export. |
 | Synchronous rollback | Failed edits restore records, including history-ignored changes, without leaving forward changes queued for other Editors. |
 | Exceptions | Arbitrary thrown values become failed jobs with readable errors; subsequent requests remain usable. |
-| Preview | WebP defaults, explicit PNG export, format/quality validation, and encoder fallback checks. Part and ID selections export only current-page shapes at the requested scale. Bounds crop the whole page with surrounding shapes. Invalid selections, bounds, and revision conflicts leave output files unchanged. |
+| Preview | WebP defaults, explicit PNG export, format/quality validation, and encoder fallback checks. Part and ID selections export only current-page shapes at the requested scale. Bounds crop the whole page with surrounding shapes. Invalid selections, bounds, path conflicts, mismatched extensions, read-only files and linked destinations preserve outputs. Batch exports reject names that differ only in case or Unicode normalization within one directory. Interrupted writes and failed renames preserve previous image bytes and clean up temporary files. |
 | Apply with preview | One retained request edits, verifies persistence and exports the same revision. Invalid options and missing export APIs reject before editing. Stale revisions, page conflicts, save failures, post-edit selection/export/write failures, concurrent changes during export, and retained success/failure replay preserve applied-state reporting without duplicate edits. |
 | Receipt capacity | The limit rejects new work while preserving retained results and their deduplication protection. |
 | Runtime updates | Open sessions defer source replacement; all normal requests continue on the existing runtime. Updates do not capture, close or reopen documents. Explicit close still checks persistence; missing-file closure failures do not block diagnostics or unrelated work. Doctor reports pending updates. After every session has been explicitly closed, the next new request validates and loads the latest source. Source reversion clears deferral; unreadable source keeps the loaded runtime usable. Retained request IDs remain deduplicated, including legacy receipts. Busy runtimes and invalid initial/replacement exports cannot cause session disposal. |
@@ -190,7 +190,7 @@ It then closes the session and removes its temporary note and folder. It uses fr
 
 ## Runtime reload integration check
 
-To check update deferral with a deleted document, run:
+To check rename detection and update deferral with a deleted document, run:
 
 ```sh
 python3 tests/live_pending_update.py --vault Documents
@@ -198,15 +198,20 @@ python3 tests/live_pending_update.py --vault Documents
 
 This uses isolated runtime/loader copies and UUID-named temporary notes. It creates
 and edits two documents, saves a recovery copy outside the vault, closes only its
-own GUI tabs and deletes one test note while its bridge session remains live.
+own GUI tabs and renames a test note while its bridge session remains live.
+Old-path edits and save checks must fail with `DOCUMENT_PATH_CONFLICT`, and
+`state` must retain the original records with a warning. After returning the same
+note to its original path and verifying persistence, the test deletes that note.
 Changed runtime source must stay pending; doctor and state remain usable without
 capturing or closing sessions. An explicit close of the deleted document must
 fail persistence verification. The healthy document and a new document must remain
 editable and saved on the existing runtime; a WebP export checks rendering. The
 missing file must not be automatically recreated.
 
-Cleanup restores only the deleted test note, verifies normal session closure and
-removes all test notes/sessions. The next doctor must load the new runtime with
+Cleanup verifies normal closure for surviving notes. Recreating the deleted
+note would give it a new identity, so only the isolated test runtime includes
+a cleanup action for that UUID's missing file with the recorded revision.
+The test removes all temporary notes and sessions. The next doctor must load the new runtime with
 no pending update. Runtime copies, a path manifest, recovery data, diagnostics and
 the WebP remain in the reported temporary directory as verification evidence.
 Each bridge request allows 120 seconds. Request identity and arguments are recorded

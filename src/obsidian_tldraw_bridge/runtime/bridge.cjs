@@ -164,6 +164,26 @@ function sessionFor(app, path) {
   if (!session) throw new Error('Specify an open document path')
   return session
 }
+// The same TFile can move, and a new TFile can reuse its original path.
+function fileConflict(app, {path, file}) {
+  const current = app.vault.getAbstractFileByPath(path)
+  if (file.path === path && current === file) return null
+  const moved = file.path !== path && app.vault.getAbstractFileByPath(file.path) === file
+  return fault('DOCUMENT_PATH_CONFLICT', 'Document moved or was replaced or deleted: ' + path, 'not_applied', {
+    path, reason: moved ? 'moved' : current ? 'replaced' : 'missing',
+    currentPath: moved ? file.path : null,
+    recovery: 'Check the file identity and request status. Preserve any session records with state before recovery.'
+  })
+}
+function assertFileIdentity(app, target) {
+  const conflict = fileConflict(app, target)
+  if (conflict) throw conflict
+}
+async function readDocument(app, target) {
+  assertFileIdentity(app, target)
+  try { return await app.vault.read(target.file) }
+  finally { assertFileIdentity(app, target) }
+}
 function revision(editor) {
   return crypto.createHash('sha256').update(JSON.stringify(records(editor))).digest('hex')
 }
@@ -484,6 +504,7 @@ function styleSpec(app, args) {
   }
   const session = sessionsFor(app).get(args.path)
   if (!session?.editor) throw fault('EDITOR_UNAVAILABLE', 'Open the document before requesting style-spec')
+  assertFileIdentity(app, session)
   const editor = session.editor
   if (!editor.shapeUtils) throw fault('TLDRAW_UNSUPPORTED', 'Required editor.shapeUtils is unavailable')
   if (!Object.hasOwn(editor.shapeUtils, args.shapeType)) {
@@ -617,13 +638,16 @@ function observe(app, args) {
   }
 }
 
-function state(app, path, reconcile = true) {
+function state(app, path, {reconcile = true, allowRecovery = false} = {}) {
   const session = sessionFor(app, path)
   if (!session || session.editor.isDisposed) throw new Error('No CLI Editor session')
-  if (reconcile) flushPendingChanges(app, session)
+  // A stale session may be the only copy. Avoid flushing into another file's store.
+  const conflict = allowRecovery && fileConflict(app, session)
+  if (reconcile && !conflict) flushPendingChanges(app, session)
   const current = app.plugins.getPlugin('tldraw')?.currTldrawEditor
   return {
     path: session.path,
+    ...(conflict ? { fileConflict: failureInfo(conflict) } : {}),
     revision: revision(session.editor),
     currentPageId: session.editor.getCurrentPageId(),
     pluginVersion: app.plugins.getPlugin('tldraw').manifest.version,
@@ -683,8 +707,7 @@ async function reveal(app, args) {
   const plugin = requirePlugin(app)
   flushPendingChanges(app, session)
   if (!session.editor.getShape(shapeId)) throw fault('SHAPE_NOT_FOUND', `Shape does not exist: ${shapeId}`)
-  const file = app.vault.getAbstractFileByPath(path)
-  if (!file || file !== session.file) throw fault('INVALID_INPUT', 'The open session no longer matches the requested file')
+  const file = session.file
 
   const workspace = app.workspace
   const leaves = () => workspace.getLeavesOfType('tldraw-view')
@@ -698,14 +721,17 @@ async function reveal(app, args) {
       progress.stage = 'opening_tab'
       leaf = await plugin.openTldrFile(file, 'new-tab', 'tldraw-view')
     }
+    assertFileIdentity(app, session)
     if (!leaf || leaf.view.file !== file || !leaves().includes(leaf)) {
       throw fault('EDITOR_UNAVAILABLE', 'The requested diagram tab is unavailable')
     }
     progress.stage = 'activating_tab'
     await workspace.revealLeaf(leaf)
+    assertFileIdentity(app, session)
     if (leaf.view.file === file && leaves().includes(leaf)) workspace.setActiveLeaf(leaf, { focus: true })
     const deadline = Date.now() + INITIALIZATION_TIMEOUT_MS
     while (Date.now() < deadline && workspace.activeLeaf === leaf && leaf.view.file === file && leaves().includes(leaf)) {
+      assertFileIdentity(app, session)
       const editor = plugin.currTldrawEditor
       if (editor && !editor.isDisposed && leaf.view.containerEl?.contains(editor.getContainer?.())) {
         progress.stage = 'tab_active'
@@ -750,16 +776,28 @@ async function create(app, path, body) {
     if (sessionsFor(app).has(file.path)) throw new Error('A session already exists for the created path')
     let bodyPersistence
     if (body !== undefined) {
-      const initial = await markdownBody(app, {path: file.path})
+      const initial = await markdownBody(app, {path: file.path}, false, file)
       if (initial.body.trim()) throw fault('BODY_CONFLICT', 'New note already contains prose; inspect it before replacing')
-      bodyPersistence = await markdownBody(app, {path: file.path, body, fileHash: initial.fileHash}, true)
+      bodyPersistence = await markdownBody(app, {path: initial.path, body, fileHash: initial.fileHash}, true, file)
     }
     const result = await open(app, file.path, undefined, file)
-    return { ...result, created: true, requestedPath: path, persistence: await saved(app, file.path),
+    return { ...result, created: true, requestedPath: path, persistence: await saved(app, result.path),
       ...(bodyPersistence ? {bodyPersistence} : {}) }
   } catch (error) {
     // Keep the created note: GUI edits or a delayed save may already exist.
-    throw fault('CREATE_INCOMPLETE', `Created ${file.path}, but initialization failed: ${errorMessage(error)}. Use open with this path to recover.`, 'unknown', {path: file.path, cause: failureInfo(error), recovery: 'Inspect the retained note and request status; do not repeat create blindly.'})
+    const session = [...sessionsFor(app).values()].find(item => item.file === file)
+    const current = app.vault.getAbstractFileByPath(file.path) === file
+    let recovery
+    if (session) {
+      recovery = `Use state at the original session path "${session.path}" to preserve records. Check file identity before verifying persistence.`
+    } else if (current && !sessionsFor(app).has(file.path)) {
+      recovery = `Use open and saved at "${file.path}" after checking the retained note.`
+    } else {
+      recovery = 'Locate the created note and verify its identity before opening any file.'
+    }
+    recovery += ' Inspect request status and do not repeat create blindly.'
+    throw fault('CREATE_INCOMPLETE', `Created ${file.path}, but initialization failed: ${errorMessage(error)}. ${recovery}`,
+      'unknown', {path: file.path, ...(session ? {sessionPath: session.path} : {}), cause: failureInfo(error), recovery})
   }
 }
 
@@ -768,17 +806,14 @@ async function open(app, path, currentPageId, createdFile) {
   const plugin = requirePlugin(app)
   const file = app.vault.getAbstractFileByPath(path)
   if (!file || file.extension !== 'md') throw new Error('Markdown document required')
-  if (createdFile && file !== createdFile) throw new Error('The newly created file was replaced before opening')
-  function assertCreatedFileAtPath() {
-    if (createdFile && (file.path !== path || app.vault.getAbstractFileByPath(path) !== file)) {
-      throw new Error('The newly created file moved or was replaced during initialization')
-    }
+  const target = {path, file: createdFile ?? file}
+  for (const existing of sessionsFor(app).values()) {
+    if (existing.file === file) assertFileIdentity(app, existing)
   }
   async function readForOpen() {
     const deadline = Date.now() + INITIALIZATION_TIMEOUT_MS
     for (;;) {
-      assertCreatedFileAtPath()
-      const text = await app.vault.read(file)
+      const text = await readDocument(app, target)
       parseMarkdown(text)
       // Creation and a subsequent body write can each invalidate the metadata
       // used by the plugin to open a view or register its store. Read fresh
@@ -789,13 +824,13 @@ async function open(app, path, currentPageId, createdFile) {
     }
   }
   await readForOpen()
-  assertCreatedFileAtPath()
+  assertFileIdentity(app, target)
   const captured = await acquireSeed(app, plugin, file)
   const { seed, bootstrap, ownerDocument, Editor } = captured
   // A GUI opened for initialization may have edited and saved this note while
   // we waited. Register from fresh Markdown if its GUI store was then closed.
   const text = await readForOpen()
-  assertCreatedFileAtPath()
+  assertFileIdentity(app, target)
   if (ownerDocument?.defaultView?.closed) throw fault('EDITOR_UNAVAILABLE', 'The initialization window was closed; retry open when ready')
   requireFunctions(ownerDocument, ['createElement', 'body.appendChild'], 'editor.container.ownerDocument')
   const session = { path, seed, file, bootstrap, editor: null, registration: null }
@@ -846,7 +881,11 @@ async function open(app, path, currentPageId, createdFile) {
 
 function close(app, path) {
   const session = sessionFor(app, path)
-  if (!session) return { closed: true }
+  assertFileIdentity(app, session)
+  return disposeSession(app, session)
+}
+
+function disposeSession(app, session) {
   session.registration.syncToMain(false)
   if (session.editor && !session.editor.isDisposed) session.editor.dispose()
   session.registration.unregister()
@@ -863,7 +902,7 @@ function assertRevision(app, session, expected) {
   if (!expected || revision(session.editor) !== expected) throw fault('REVISION_CONFLICT', 'Revision conflict: read state and re-plan before editing', 'not_applied', { expectedRevision: expected ?? null, actualRevision: revision(session.editor) })
 }
 function editResult(app, path, before, full) {
-  const result = state(app, path, false)
+  const result = state(app, path, {reconcile: false})
   const previous = new Map(before.map(record => [record.id, record]))
   const changes = { added: 0, updated: 0, removed: 0 }
   for (const record of result.records) {
@@ -976,7 +1015,9 @@ function assertBodyQuiescent(app, path) {
   if (!groups || typeof groups.has !== 'function' || typeof app.workspace.getLeavesOfType !== 'function')
     throw fault('BODY_CHECK_UNAVAILABLE', 'Cannot verify open editors; body update refused')
   const count = type => app.workspace.getLeavesOfType(type).filter(leaf => leaf.view?.file?.path === path).length
-  const blockers = {bridgeSession: sessionsFor(app).has(path), tldrawStore: groups.has(path),
+  const sessions = sessionsFor(app)
+  const bridgeSession = sessions.has(path) || [...sessions.values()].some(session => session.file.path === path)
+  const blockers = {bridgeSession, tldrawStore: groups.has(path),
     tldrawViews: count('tldraw-view'), markdownViews: count('markdown')}
   if (blockers.bridgeSession || blockers.tldrawStore || blockers.tldrawViews || blockers.markdownViews)
     throw fault('BODY_EDITOR_OPEN', 'Close all editors and bridge sessions for this note before updating its body', 'not_applied', {path, blockers})
@@ -986,20 +1027,22 @@ function validateBody(body) {
       body.includes('!!!_END_OF_TLDRAW_DATA__DO_NOT_CHANGE_THIS_PHRASE_!!!'))
     throw fault('INVALID_INPUT', 'Body must be text, end in a newline when nonempty, and contain no drawing markers')
 }
-async function markdownBody(app, args, update = false) {
-  const file = markdownFile(app, args.path)
+async function markdownBody(app, args, update = false, file = markdownFile(app, args.path)) {
+  const target = { path: args.path, file }
   if (!update) {
-    const text = await app.vault.read(file)
+    const text = await readDocument(app, target)
     return {path: args.path, body: bodyParts(text).body, fileHash: bodyHash(text)}
   }
   validateBody(args.body)
   if (typeof args.fileHash !== 'string' || !/^[a-f0-9]{64}$/.test(args.fileHash))
     throw fault('INVALID_INPUT', 'A SHA-256 fileHash is required')
   if (typeof app.vault.process !== 'function') throw fault('BODY_CHECK_UNAVAILABLE', 'Atomic vault.process is unavailable')
+  assertFileIdentity(app, target)
   assertBodyQuiescent(app, args.path)
   let expected
   try {
     await app.vault.process(file, text => {
+      assertFileIdentity(app, target)
       assertBodyQuiescent(app, args.path)
       if (bodyHash(text) !== args.fileHash) throw fault('BODY_CONFLICT', 'The file changed; read its body again before editing')
       const parts = bodyParts(text)
@@ -1011,8 +1054,9 @@ async function markdownBody(app, args, update = false) {
     throw error
   }
   let actual
-  try { actual = await app.vault.read(file) }
-  catch (_) { throw fault('BODY_SAVE_UNCONFIRMED', 'Cannot verify body update; inspect the file before retrying', 'unknown') }
+  try { actual = await readDocument(app, target) }
+  catch (error) { throw fault('BODY_SAVE_UNCONFIRMED', 'Cannot verify body update; inspect the file before retrying', 'unknown',
+    { cause: failureInfo(error) }) }
   if (actual !== expected) throw fault('BODY_SAVE_UNCONFIRMED', 'Body update was superseded; inspect the file before retrying', 'unknown')
   return {path: args.path, fileHash: bodyHash(actual), saved: true}
 }
@@ -1108,6 +1152,7 @@ async function insertImage(app, args) {
 }
 
 function flushPendingChanges(app, session) {
+  assertFileIdentity(app, session)
   // Store.listen flushes pending notifications before attaching the listener.
   // Drain both hops without waiting for animation frames in background windows.
   const flush = store => {
@@ -1140,7 +1185,7 @@ async function saved(app, path, expectedRevision) {
   while (Date.now() < deadline) {
     flushPendingChanges(app, session)
     assertSavedRevision()
-    const text = await app.vault.read(session.file)
+    const text = await readDocument(app, session)
     flushPendingChanges(app, session)
     assertSavedRevision()
     const document = parseMarkdown(text)
@@ -1186,17 +1231,53 @@ function validateEditPreview(app, args) {
 }
 
 function validatePreviewOutput(args) {
-  validatePreview(args)
+  const { format } = validatePreview(args)
   if (args.pageId !== undefined && (typeof args.pageId !== 'string' || !args.pageId.startsWith('page:'))) {
     throw fault('INVALID_INPUT', 'pageId must be a page: ID')
   }
   const fs = require('node:fs'), path = require('node:path')
   if (typeof args.output !== 'string' || !path.isAbsolute(args.output)) throw fault('INVALID_INPUT', 'Preview requires an absolute output path')
+  if (path.extname(args.output).toLowerCase() !== '.' + format || path.basename(args.output).includes(':')) {
+    throw fault('INVALID_INPUT', 'Preview output must end in .' + format + ' for the selected format')
+  }
   try {
-    if (!fs.statSync(path.dirname(args.output)).isDirectory() || (fs.existsSync(args.output) && fs.statSync(args.output).isDirectory())) {
-      throw new Error('Preview output must be a file in an existing directory')
-    }
+    const directory = fs.statSync(path.dirname(args.output), {bigint:true})
+    if (!directory.isDirectory()) throw new Error('Output directory required')
+    previewTarget(args.output)
+    // Match the Python check even for absent files and aliased parent directories.
+    const name = path.basename(args.output).normalize('NFC').toLowerCase().toUpperCase()
+    return `${directory.dev}:${directory.ino}:${name}`
   } catch (error) { throw fault('INVALID_INPUT', `Invalid preview output: ${errorMessage(error)}`) }
+}
+
+function previewTarget(output) {
+  const fs = require('node:fs')
+  const target = fs.lstatSync(output, { throwIfNoEntry: false })
+  if (target && (!target.isFile() || target.nlink > 1)) {
+    throw new Error('Preview output must be a regular file without symbolic or hard links')
+  }
+  // A writable directory alone permits rename over a read-only file on POSIX.
+  if (target) {
+    if (!(target.mode & 0o222)) throw new Error('Existing preview output must be writable')
+    fs.accessSync(output, fs.constants.W_OK)
+  }
+  return target
+}
+
+// Never truncate the destination. A failed write or rename leaves its old bytes intact.
+function writePreview(output, bytes) {
+  const fs = require('node:fs'), path = require('node:path')
+  const temporary = path.join(path.dirname(output), '.bridge-' + crypto.randomUUID() + '.tmp')
+  const target = previewTarget(output)
+  const fd = fs.openSync(temporary, 'wx', target ? target.mode & 0o777 : 0o666)
+  try {
+    try { fs.writeFileSync(fd, bytes) } finally { fs.closeSync(fd) }
+    previewTarget(output)
+    fs.renameSync(temporary, output)
+  } catch (error) {
+    try { fs.unlinkSync(temporary) } catch { /* Preserve the original failure. */ }
+    throw error
+  }
 }
 
 // Page selection is Editor session state, outside the document revision. Always
@@ -1267,7 +1348,7 @@ async function execute(app, action, args) {
   if (action === 'reveal') return reveal(app, args)
   if (action === 'open') return open(app, args.path, args.currentPageId)
   if (action === 'state') {
-    const result = state(app, args.path)
+    const result = state(app, args.path, {allowRecovery: true})
     if (args.recordType !== undefined) {
       if (typeof args.recordType !== 'string' || !sessionFor(app,args.path).editor.store.scopedTypes.document.has(args.recordType)) {
         throw fault('INVALID_INPUT', 'recordType must be a registered document record typeName')
@@ -1304,6 +1385,12 @@ async function execute(app, action, args) {
       result = {...result, persistence: await saved(app,args.path,result.revision)}
     } catch (error) {
       const scriptDetails = result.scriptResult === undefined ? {} : { scriptResult: result.scriptResult }
+      if (error?.code === 'DOCUMENT_PATH_CONFLICT') {
+        throw fault(error.code, 'Edit applied but persistence is unconfirmed. ' + error.message, 'applied', {
+          ...error.details, revision: result.revision, changes: result.changes, ...scriptDetails,
+          recovery: 'Do not reapply. Inspect state at the original path and verify the note before continuing.'
+        })
+      }
       if (error?.code === 'SAVE_CONFLICT') {
         error.details = { ...error.details, changes: result.changes, ...scriptDetails }
         throw error
@@ -1337,13 +1424,14 @@ async function execute(app, action, args) {
     const outputs = multiple ? args.outputs : [args]
     if (!Array.isArray(outputs) || !outputs.length || outputs.length > 32) throw fault('INVALID_INPUT', 'outputs must contain 1-32 preview specifications')
     const allowed = ['output','pageId','ids','part','bounds','scale','format','quality']
+    const destinations = new Set()
     for (const output of outputs) {
       if (!output || typeof output !== 'object' || Array.isArray(output) ||
         (multiple && Object.keys(output).some(key => !allowed.includes(key)))) throw fault('INVALID_INPUT', 'Invalid preview specification')
-      validatePreviewOutput(output)
+      const key = validatePreviewOutput(output)
+      if (destinations.has(key)) throw fault('INVALID_INPUT', 'Preview output names must be distinct ignoring case in each directory')
+      destinations.add(key)
     }
-    const fs = require('node:fs'), path = require('node:path')
-    if (new Set(outputs.map(output => path.resolve(output.output))).size !== outputs.length) throw fault('INVALID_INPUT', 'Preview output paths must be distinct')
     const session = sessionFor(app, args.path)
     flushPendingChanges(app, session)
     if (args.revision) assertRevision(app, session,args.revision)
@@ -1366,10 +1454,10 @@ async function execute(app, action, args) {
     if (revision(session.editor) !== capturedRevision) throw fault('REVISION_CONFLICT', 'Revision conflict during preview: read state and export again')
     const completed = []
     for (const {bytes, receipt} of rendered) {
-      try { fs.writeFileSync(receipt.path, bytes) } catch (error) {
+      try { writePreview(receipt.path, bytes) } catch (error) {
         throw fault('PREVIEW_WRITE_FAILED', errorMessage(error), 'unknown', {
           previews: completed, failedPath: receipt.path,
-          recovery: 'Output files may be partially written. Inspect files and export again; the document was not edited.' })
+          recovery: 'Earlier images may have been replaced. Inspect completed previews before exporting again.' })
       }
       completed.push(receipt)
     }

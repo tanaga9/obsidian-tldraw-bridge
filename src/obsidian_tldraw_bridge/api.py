@@ -1,4 +1,7 @@
 """Shared operation boundary for CLI and other adapters; no shell or CLI parsing."""
+import os
+import stat
+import unicodedata
 from pathlib import Path
 from .obsidian import BridgeError, Client, validate_connection
 from .freehand import compile_script
@@ -80,8 +83,12 @@ class Bridge:
                 item = Bridge.prepare("preview", {"path": args.get("path"), **output})
                 item.pop("path")
                 prepared.append(item)
-            if len({item["output"] for item in prepared}) != len(prepared):
-                invalid("Preview output paths must be distinct")
+            try:
+                keys = {_preview_key(Path(item["output"])) for item in prepared}
+            except OSError as exc:
+                invalid(str(exc))
+            if len(keys) != len(prepared):
+                invalid("Preview output names must be distinct ignoring case in each directory")
             args["outputs"] = prepared
         if action == "markdown-body-update" or (action == "create" and "body" in args):
             import re
@@ -198,10 +205,36 @@ class Bridge:
                 invalid("Preview scale must be greater than 0 and at most 4")
             if not isinstance(args.get("output"), str) or not args["output"]:
                 invalid("Specify a preview output file")
-            output = Path(args["output"]).expanduser().resolve()
-            if not output.parent.is_dir():
-                invalid("Preview output directory does not exist")
-            if output.is_dir():
-                invalid("Preview output must be a file, not a directory")
-            args["output"] = str(output)
+            args["output"] = _preview_path(args["output"], args.get("format", "webp"))
         return args
+
+
+def _preview_key(output):
+    # Use the actual directory even for aliases and images that do not exist yet.
+    directory = output.parent.stat()
+    name = unicodedata.normalize('NFC', output.name).lower().upper()
+    return directory.st_dev, directory.st_ino, name
+
+
+def _preview_path(filename, image_format):
+    # Resolve only the parent so a link at the destination remains detectable.
+    try:
+        path = Path(filename).expanduser()
+        output = path.parent.resolve() / path.name
+        if not output.parent.is_dir():
+            raise ValueError("Preview output directory does not exist")
+        try:
+            target = output.lstat()
+        except FileNotFoundError:
+            target = None
+        if target and stat.S_ISDIR(target.st_mode):
+            raise ValueError("Preview output must be a file, not a directory")
+        if output.suffix.lower() != "." + image_format or ":" in output.name:
+            raise ValueError("Preview output must end in ." + image_format + " for the selected format")
+        if target and (not stat.S_ISREG(target.st_mode) or target.st_nlink > 1):
+            raise ValueError("Preview output must be a regular file without symbolic or hard links")
+        if target and (not (target.st_mode & 0o222) or not os.access(output, os.W_OK)):
+            raise ValueError("Existing preview output must be writable")
+        return str(output)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise BridgeError(str(exc), code="INVALID_INPUT", outcome="not_applied") from exc

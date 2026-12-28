@@ -191,8 +191,8 @@ class PreviewCommandTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix='bridge preview ')
         self.addCleanup(directory.cleanup)
-        self.crop = str(Path(directory.name) / 'crop.png')
-        self.detail = str(Path(directory.name) / 'detail.png')
+        self.crop = str(Path(directory.name) / 'crop.webp')
+        self.detail = str(Path(directory.name) / 'detail.webp')
 
     def test_context_bounds_are_forwarded(self):
         with patch('obsidian_tldraw_bridge.cli.Client') as client:
@@ -203,6 +203,20 @@ class PreviewCommandTest(unittest.TestCase):
             self.assertEqual(client.return_value.call.call_args.args[1]['output'], str(Path(self.crop).resolve()))
             self.assertEqual(client.return_value.call.call_args.args[1]['bounds'],
                              {'x': -10, 'y': 20, 'w': 200, 'h': 150})
+
+    def test_unsafe_preview_paths_fail_before_connecting(self):
+        note = Path(self.crop).with_suffix('.md')
+        note.write_text('original', encoding='utf-8')
+        link = note.with_name('alias.webp')
+        os.link(note, link)
+        for output, flags in [(note, []), (link, []), (self.crop, ['--format', 'png']),
+                              (note.with_suffix('.png'), []), (note.with_suffix(''), [])]:
+            with self.subTest(output=output), patch('obsidian_tldraw_bridge.cli.Client') as client:
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(main(['--vault', 'V', 'preview', note.name, '--output', str(output), *flags]), 1)
+                self.assertEqual(json.loads(stderr.getvalue())['error']['code'], 'INVALID_INPUT')
+                client.assert_not_called()
+        self.assertEqual(note.read_text(encoding='utf-8'), 'original')
 
     def test_invalid_bounds_fail_before_connecting(self):
         for bounds in [('nan', '0', '20', '20'), ('0', 'inf', '20', '20'),

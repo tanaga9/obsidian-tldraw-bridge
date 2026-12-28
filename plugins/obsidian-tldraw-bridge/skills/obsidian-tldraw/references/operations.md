@@ -15,8 +15,8 @@ For a new note, supply optional initial prose with `create <path> --body-input
 <body.txt>`; nonempty prose must end in a newline. It is written before opening
 the editor, using the same conflict checks. If initialization fails after file
 creation, inspect the retained path and request status rather than recreating it.
-Open the retained note and inspect its body and saved drawing; complete only missing
-work. If prose is still needed, finish and save the drawing, close the bridge
+Follow [session recovery](#session-lifecycle), inspect the body and saved drawing,
+and complete only missing work. If prose is still needed, finish and save the drawing, close the bridge
 session, then update the prose with the current file hash when no editors remain.
 Do not close the user's tabs without authorization. If a tab blocks the update,
 continue other work and report the outstanding prose. Reopen and verify the saved
@@ -70,12 +70,22 @@ If the source cannot be read, an already loaded runtime remains usable and docto
 reports `{reason: "source_unavailable", error: "..."}`. With no sessions left,
 invalid updated source fails validation before replacement; correct it and retry.
 
-A deleted or moved file may still have a session whose `saved` or `close` fails.
-That failure belongs to the explicit document request, rather than to an automatic
-update. Use `state` to retrieve records, revision and selected page when the
-existing runtime can still read its Editor. This is live memory, not a durable
-backup. Other documents and diagnostics continue on the existing runtime; the
-update remains pending until all sessions can be closed. There is no automatic
+On `CREATE_INCOMPLETE`, check `details.cause` and `details.recovery` before
+continuing. If `details.sessionPath` exists, use `state` at that path to preserve
+the registered session. Opening a renamed note at its new path while the original
+session exists will fail. Without a session, verify the retained note's identity
+before using `open` and `saved` at its current path. Never repeat `create` blindly.
+
+On `DOCUMENT_PATH_CONFLICT`, stop using the stale path for edits and exports.
+Check `details.reason` (`moved`, `missing`, or `replaced`) and `details.currentPath`
+when available. Check the request outcome. An edit marked `applied` was made
+before the conflict surfaced during save verification. Do not reapply it.
+Use `state` at the original path to preserve records, revision and selected page.
+A `fileConflict` warning marks an in-memory recovery snapshot. Verify the actual
+note separately. Returning the same file to its original path allows `saved`
+and `close` again. A replacement at the same path cannot resume the session.
+Other documents and diagnostics continue on the existing runtime. An update
+remains pending until all sessions can be closed. There is no automatic
 file restoration, session transfer or forced disposal. Preserve any needed
 in-memory content before deciding how to resolve missing-file sessions or restart.
 
@@ -193,8 +203,7 @@ that Obsidian is stopped: check local execution permissions as described below.
 
 `open` reports `EDITOR_UNAVAILABLE` if the initialization tab or window closes
 before its SDK construction data can be used. It is not reopened automatically.
-If `create` fails during initialization, its error reports the retained note's
-path and the initialization failure; use that path for recovery.
+For `CREATE_INCOMPLETE`, follow [session recovery](#session-lifecycle).
 
 `--timeout` is one client wait budget for doctor probing (if requested), dispatch,
 polling and best-effort automatic receipt cleanup. Each CLI invocation receives
@@ -488,7 +497,10 @@ Choose nesting, deliberate overlap, or cropping using
 
 `preview <path> --output <absolute-image-path>` exports WebP by default, without an
 intermediate PNG or external converter. Use `--format png` for lossless PNG output. `quality` is a finite number from 0 to 1, defaults to 0.9
-for WebP, and is rejected for PNG. The output filename does not select the format.
+for WebP, and is rejected for PNG. Match the extension to the
+format for every output, including edit previews. Use `.webp` by default and
+`.png` with explicit PNG format. Avoid symbolic and hard links. Only select
+an existing image if it is writable and should be replaced.
 The Python API accepts the same `format` and `quality` fields.
 
 Existing `ids`, `part`, `bounds`, `scale` and `revision` options apply to both
@@ -513,7 +525,8 @@ For several language pages, frames, or crops of one note, use
 The input is a JSON array of 1–32 objects with `output` and optional `pageId`,
 `ids`, `part`, `bounds`, `scale`, `format`, and `quality`. Each follows standalone
 preview semantics. Omitted `pageId` uses the original selected page. Output
-paths must be distinct and their directories must exist. Python callers use
+directories must exist. In a single directory, names must be distinct even
+after Unicode normalization and case conversion. Python callers use
 `Bridge.call("preview-many", {"path": path, "revision": revision, "outputs": [...]})`.
 
 All views are rendered before writing files, and the document must remain at
@@ -524,9 +537,9 @@ successful export does not establish readability. Retained replay returns the
 original receipt without rewriting images.
 
 Validation, rendering, save-check, and revision failures leave outputs unchanged.
-Filesystem writes are sequential, not a transaction across files. A write error
-raises `PREVIEW_WRITE_FAILED` with outcome `unknown`, completed receipts in
-`details.previews`, and `details.failedPath`; that file may be partially written.
+Each image is written to a temporary file and renamed into place. If a later
+write fails, earlier replacements remain. `PREVIEW_WRITE_FAILED` reports outcome
+`unknown`, completed receipts in `details.previews` and `details.failedPath`.
 Inspect the files and export again with a new request ID. This action never edits
 the document.
 
@@ -620,6 +633,8 @@ available, `requestId` and `details`:
   request; inspect the retained receipt in `details.result`. Do not repeat mutations
   because of an output failure. Diagnostics escape Unicode if necessary.
 - `REVISION_CONFLICT` or `PAGE_CONFLICT`: observe again and re-plan; do not replay the stale edit.
+- For `DOCUMENT_PATH_CONFLICT`, check the outcome before taking any further
+  action. Follow the [session recovery steps](#session-lifecycle).
 - `SAVE_CONFLICT` with outcome `applied`: the document changed during saving,
   so the original edit result cannot be confirmed as the persisted state. Inspect
   current content and `saved`; do not reapply blindly. Details include the

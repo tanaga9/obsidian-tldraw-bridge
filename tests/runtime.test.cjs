@@ -7,8 +7,8 @@ const path = require('node:path')
 const vm = require('node:vm')
 const source = fs.readFileSync(path.join(__dirname, '../src/obsidian_tldraw_bridge/runtime/bridge.cjs'), 'utf8')
 const copy = value => JSON.parse(JSON.stringify(value))
-function setup() {
-  const context = { require, module: {exports: {}}, Buffer, setTimeout }
+function setup(filesystem = fs) {
+  const context = { require: id => id === 'node:fs' ? filesystem : require(id), module: {exports: {}}, Buffer, setTimeout }
   vm.runInNewContext(source + '\nmodule.exports.testAccess = { sessionsFor, revision, saved, create, script, batch, editOperations, namedOperations };', context)
   const api = context.module.exports
   const access = api.testAccess
@@ -48,7 +48,9 @@ function setup() {
   const plugin={manifest:{version:'1.32.0'},openTldrFile:async()=>{},getFontOverrides:()=>({}),
     tlDataDocumentStoreManager:{register:()=>{},storesManager:{storeGroupMap:new Map()}}}
   const app={vault:{getName:()=> 'test',read:async()=>markdown(disk)},plugins:{getPlugin:()=>plugin},workspace:{getActiveFile:()=>null,getLeavesOfType:()=>[]}}
-  access.sessionsFor(app).set('a.md',{path:'a.md',file:{path:'a.md'},editor,seed:editor})
+  const file={path:'a.md',extension:'md'}
+  app.vault.getAbstractFileByPath=path=>path===file.path?file:null
+  access.sessionsFor(app).set('a.md',{path:'a.md',file,editor,seed:editor})
   async function invoke(action,args={},id='job') {
     api.dispatch(app,action,args,id)
     for(let i=0;i<30;i++) {
@@ -61,6 +63,99 @@ function setup() {
   }
   return {api,access,editor,app,plugin,invoke,values:()=>values,markdown,setDisk:value=>{disk=copy(value)}}
 }
+
+async function failedJob(h, action, args, id = action) {
+  await assert.rejects(h.invoke(action, args, id))
+  return JSON.parse(h.api.poll(h.app, id)).failure
+}
+
+for (const reason of ['moved', 'missing', 'replaced']) {
+  test('stale document blocks edits and preserves recovery state: ' + reason, async () => {
+    const h = setup(), session = h.access.sessionsFor(h.app).get('a.md')
+    const before = copy(h.values()), revision = h.access.revision(h.editor)
+    if (reason === 'moved') session.file.path = 'archive/renamed.md'
+    else h.app.vault.getAbstractFileByPath = () => reason === 'missing' ? null : {path:'a.md', extension:'md'}
+    let flushes = 0
+    h.editor.store.listen = () => { flushes++; return () => {} }
+    for (const action of ['open', 'observe', 'saved', 'close', 'apply', 'script']) {
+      const failure = await failedJob(h, action, {path:'a.md', revision,
+        operations:[{op:'updateShapes', shapes:[{id:'shape:a', x:42}]}],
+        code:'editor.updateDocumentSettings({gridSize:42})'})
+      assert.equal(failure.code, 'DOCUMENT_PATH_CONFLICT')
+      assert.equal(failure.outcome, 'not_applied')
+      assert.equal(failure.details.reason, reason)
+      assert.equal(failure.details.currentPath, reason === 'moved' ? session.file.path : null)
+    }
+    if (reason === 'moved') {
+      const failure = await failedJob(h, 'open', {path:session.file.path}, 'duplicate')
+      assert.equal(failure.code, 'DOCUMENT_PATH_CONFLICT')
+    }
+    const recovered = await h.invoke('state', {path:'a.md'}, 'recover')
+    assert.equal(recovered.fileConflict.details.reason, reason)
+    assert.equal(recovered.revision, revision)
+    assert.deepEqual(recovered.records, before.filter(r => r.typeName !== 'camera'))
+    assert.equal(flushes, 0)
+    assert.deepEqual((await h.invoke('doctor', {}, 'doctor')).documents, ['a.md'])
+  })
+}
+
+test('move during persistence reports the applied edit and never replays it', async () => {
+  const h = setup(), args = {path:'a.md', revision:h.access.revision(h.editor),
+    operations:[{op:'updateShapes', shapes:[{id:'shape:a', x:42}]}]}
+  let reads = 0
+  h.app.vault.read = async file => {
+    reads++
+    file.path = 'renamed.md'
+    return h.markdown(h.values())
+  }
+  const failure = await failedJob(h, 'apply', args)
+  assert.equal(failure.code, 'DOCUMENT_PATH_CONFLICT')
+  assert.equal(failure.outcome, 'applied')
+  assert.equal(failure.details.currentPath, 'renamed.md')
+  assert.equal(failure.details.changes.updated, 1)
+  assert.equal(failure.details.revision, h.access.revision(h.editor))
+  assert.deepEqual(await failedJob(h, 'apply', args), failure)
+  assert.equal(reads, 1)
+})
+
+test('move during image decoding leaves the store untouched', async () => {
+  const h = imageFixture()
+  h.decode = () => { h.app.vault.getAbstractFileByPath('a.md').path = 'folder/a.md' }
+  const failure = await failedJob(h, 'insert-image', h.args)
+  assert.equal(failure.code, 'DOCUMENT_PATH_CONFLICT')
+  assert.equal(failure.outcome, 'not_applied')
+  assert.equal(h.access.revision(h.editor), h.args.revision)
+})
+
+test('open checks identity again after reading an existing file', async () => {
+  const h = openFixture()
+  h.app.vault.read = async file => {
+    file.path = 'renamed.md'
+    return h.markdown(h.values())
+  }
+  const failure = await failedJob(h, 'open', {path:'new.md'})
+  assert.equal(failure.code, 'DOCUMENT_PATH_CONFLICT')
+  assert.equal(h.access.sessionsFor(h.app).has('new.md'), false)
+})
+
+test('body update checks file identity inside vault.process and after writing', async () => {
+  for (const after of [false,true]) {
+    const h = setup(), args = {path:'a.md'}
+    h.access.sessionsFor(h.app).clear()
+    const before = await h.invoke('markdown-body', args, 'read')
+    let written = false
+    h.app.vault.process = async (file, fn) => {
+      if (!after) file.path = 'renamed.md'
+      fn(h.markdown(h.values()))
+      written = true
+      file.path = 'renamed.md'
+    }
+    const failure = await failedJob(h, 'markdown-body-update', {...args, body:'new\n', fileHash:before.fileHash})
+    assert.equal(written, after)
+    assert.equal(failure.code, after ? 'BODY_SAVE_UNCONFIRMED' : 'DOCUMENT_PATH_CONFLICT')
+    assert.equal(failure.outcome, after ? 'unknown' : 'not_applied')
+  }
+})
 
 test('markdown body update preserves frontmatter and drawing and detects conflicts or open editors',async()=>{
   const h=setup(), file={path:'a.md',extension:'md'}
@@ -161,6 +256,71 @@ test('batch failure restores document records even when undo ignores them',()=>{
   assert.throws(()=>h.access.batch(h.app,'a.md',[{method:'updateShapes',args:[[]]}],before),/bad operation/)
   assert.equal(h.access.revision(h.editor),before)
 })
+
+test('preview rejects note paths, links and mismatched extensions before edits or rendering', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-paths-'))
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}))
+  const note = path.join(dir, 'a.md'), hard = path.join(dir, 'hard.webp')
+  fs.writeFileSync(note, 'original')
+  fs.linkSync(note, hard)
+  const targets = [note, hard, path.join(dir, 'wrong.png'), path.join(dir, 'no-extension')]
+  if (process.platform !== 'win32') {
+    const link = path.join(dir, 'link.webp')
+    fs.symlinkSync(note, link)
+    targets.push(link)
+  }
+  for (const output of targets) {
+    const h = setup(), revision = h.access.revision(h.editor)
+    let renders = 0
+    h.editor.toImage = async () => { renders++ }
+    for (const [action, options] of [
+      ['preview', {output}],
+      ['preview-many', {outputs:[{output:path.join(dir,'valid.webp')}, {output}]}],
+      ['apply', {operations:[{op:'updateShapes', shapes:[{id:'shape:a',x:20}]}], preview:{output}}],
+    ]) {
+      const failure = await failedJob(h, action, {path:'a.md', revision, ...options})
+      assert.equal(failure.code, 'INVALID_INPUT')
+      assert.equal(failure.outcome, 'not_applied')
+    }
+    assert.equal(renders, 0)
+    assert.equal(h.access.revision(h.editor), revision)
+    assert.equal(fs.readFileSync(note, 'utf8'), 'original')
+  }
+})
+
+for (const kind of ['move', 'write', 'rename', 'success']) {
+  test('preview replaces only a completed image: ' + kind, async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-atomic-'))
+    t.after(() => fs.rmSync(dir, {recursive:true, force:true}))
+    const output = path.join(dir, 'image.PNG')
+    fs.writeFileSync(output, 'original')
+    const h = setup({...fs,
+      writeFileSync(fd, bytes) {
+        if (kind !== 'write') return fs.writeFileSync(fd, bytes)
+        fs.writeFileSync(fd, 'partial')
+        throw new Error('disk full')
+      },
+      renameSync(from, to) {
+        assert.equal(path.dirname(from), dir)
+        assert.equal(fs.readFileSync(to,'utf8'), 'original')
+        if (kind === 'rename') throw new Error('rename failed')
+        fs.renameSync(from, to)
+      },
+    })
+    h.editor.toImage = async () => {
+      if (kind === 'move') h.app.vault.getAbstractFileByPath('a.md').path = 'moved/a.md'
+      return {blob:{arrayBuffer:async()=>Buffer.from('complete')}, width:1, height:1}
+    }
+    const args = {path:'a.md', format:'png', output}
+    if (kind === 'success') await h.invoke('preview', args)
+    else {
+      const failure = await failedJob(h, 'preview', args)
+      assert.equal(failure.code, kind === 'move' ? 'DOCUMENT_PATH_CONFLICT' : 'PREVIEW_WRITE_FAILED')
+    }
+    assert.deepEqual(fs.readdirSync(dir), ['image.PNG'])
+    assert.equal(fs.readFileSync(output, 'utf8'), kind === 'success' ? 'complete' : 'original')
+  })
+}
 
 test('preview fails without replacing an output file if export changes revision',async()=>{
   const h=setup(), dir=fs.mkdtempSync(path.join(os.tmpdir(),'bridge-preview-')),output=path.join(dir,'out.png')
@@ -273,13 +433,13 @@ for(const kind of ['stale','page','save','save-conflict','render','selection','d
       renders++
       if(kind==='render')throw new Error('encoder failed')
       if(kind==='during-render')h.editor.updateDocumentSettings({gridSize:40})
-      if(kind==='write')fs.mkdirSync(output+'.dir')
+      if(kind==='write')fs.mkdirSync(output+'.dir.webp')
       return {blob:{type:'image/webp',arrayBuffer:async()=>Buffer.from('RIFF1234WEBPencoded image')},width:1,height:1}
     }
     const args={path:'a.md',revision:kind==='stale'?'old':h.access.revision(h.editor),
       pageId:kind==='page'?'page:other':'page:a',
       operations:[{op:'updateShapes',shapes:[{id:'shape:a',x:20}]}],
-      preview:{output:kind==='write'?output+'.dir':output,...(kind==='selection'?{ids:['shape:missing']}:{})}}
+      preview:{output:kind==='write'?output+'.dir.webp':output,...(kind==='selection'?{ids:['shape:missing']}:{})}}
     try {
       await assert.rejects(h.invoke('apply',args,'failed-edit'))
       const receipt=JSON.parse(h.api.poll(h.app,'failed-edit')),failure=receipt.failure
@@ -660,6 +820,8 @@ test('create reports the renamed note without leaving a session under the old pa
     error => {
       assert.equal(error.code, 'CREATE_INCOMPLETE')
       assert.equal(error.details.path, renamedPath)
+      assert.equal(error.details.sessionPath, undefined)
+      assert.match(error.details.recovery, /Use open and saved.*renamed\.md/)
       assert.match(error.details.cause.message, /moved or was replaced/)
       return true
     }
@@ -1339,7 +1501,9 @@ test('style-spec reads the specified session without edits, history marks or fil
   fill.values.push('custom')
   const other={...h.editor}
   installStyles(h,other,'pattern')
-  h.access.sessionsFor(h.app).set('b.md',{path:'b.md',editor:other})
+  const file={path:'b.md'}, lookup=h.app.vault.getAbstractFileByPath
+  h.app.vault.getAbstractFileByPath=path=>path===file.path?file:lookup(path)
+  h.access.sessionsFor(h.app).set('b.md',{path:'b.md',file,editor:other})
   h.app.vault.read=()=>{throw new Error('unexpected file read')}
   h.editor.markHistoryStoppingPoint=()=>{throw new Error('unexpected history change')}
   const a=await h.invoke('style-spec',{path:'a.md',shapeType:'geo'},'styles-a')
@@ -1743,4 +1907,125 @@ test('omitted export page uses the original selection and stale revisions never 
     await assert.rejects(h.invoke('preview-many',{path:'a.md',outputs,revision:'stale'},'stale'),/Revision conflict/)
     assert.equal(h.editor.getCurrentPageId(),'page:a')
   } finally {fs.rmSync(dir,{recursive:true,force:true})}
+})
+
+test('a moved session also blocks Markdown writes at the new path', async () => {
+  const h = setup(), path = 'archive/a.md'
+  h.app.vault.getAbstractFileByPath('a.md').path = path
+  h.app.vault.process = async () => { assert.fail('Must not start the write') }
+  const {fileHash} = await h.invoke('markdown-body', {path}, 'read-moved')
+  const failure = await failedJob(h, 'markdown-body-update', {path, fileHash, body:'new\n'})
+  assert.equal(failure.code, 'BODY_EDITOR_OPEN')
+  assert.equal(failure.details.blockers.bridgeSession, true)
+})
+
+test('create recovery follows the registered session after a move during save', async () => {
+  const h = createFixture(), read = h.app.vault.read
+  const original = 'plan 1.md', moved = 'archive/plan.md'
+  h.actualPath = original
+  h.app.vault.read = async file => {
+    if (h.access.sessionsFor(h.app).has(original)) {
+      h.files.delete(original)
+      file.path = moved
+      h.files.set(moved, file)
+    }
+    return read(file)
+  }
+  const args = {path:'plan.md'}
+  const failure = await failedJob(h, 'create', args)
+  assert.equal(failure.code, 'CREATE_INCOMPLETE')
+  assert.equal(failure.details.cause.code, 'DOCUMENT_PATH_CONFLICT')
+  assert.equal(failure.details.path, moved)
+  assert.equal(failure.details.sessionPath, original)
+  assert.match(failure.details.recovery, /state.*plan 1\.md/)
+  assert.doesNotMatch(failure.message, /Use open/)
+  const snapshot = await h.invoke('state', {path:failure.details.sessionPath}, 'recover')
+  assert.equal(snapshot.fileConflict.details.currentPath, moved)
+  assert.deepEqual(await failedJob(h, 'create', args), failure)
+  assert.equal(h.calls.length, 1)
+})
+
+test('create never recommends opening a replacement at the created path', async () => {
+  const h = createFixture(), read = h.app.vault.read
+  h.app.vault.read = async file => {
+    h.files.set(file.path, {...file})
+    return read(file)
+  }
+  const failure = await failedJob(h, 'create', {path:'plan.md'})
+  assert.equal(failure.details.cause.details.reason, 'replaced')
+  assert.equal(failure.details.sessionPath, undefined)
+  assert.doesNotMatch(failure.message, /Use open/)
+})
+
+test('read-only preview targets reject standalone, batch and edit previews before rendering', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-readonly-'))
+  const output = path.join(dir, 'locked.webp')
+  fs.writeFileSync(output, 'original')
+  t.after(() => { fs.chmodSync(output, 0o600); fs.rmSync(dir, {recursive:true, force:true}) })
+  fs.chmodSync(output, 0o444)
+  const h = setup(), revision = h.access.revision(h.editor)
+  let renders = 0
+  h.editor.toImage = async () => { renders++ }
+  for (const [action, options] of [
+    ['preview', {output}],
+    ['preview-many', {outputs:[{output:path.join(dir,'other.webp')}, {output}]}],
+    ['apply', {operations:[{op:'updateShapes', shapes:[{id:'shape:a',x:20}]}], preview:{output}}],
+  ]) {
+    const failure = await failedJob(h, action, {path:'a.md', revision, ...options})
+    assert.equal(failure.code, 'INVALID_INPUT')
+    assert.equal(failure.outcome, 'not_applied')
+  }
+  assert.equal(renders, 0)
+  assert.equal(h.access.revision(h.editor), revision)
+  assert.equal(fs.readFileSync(output, 'utf8'), 'original')
+})
+
+test('a destination becoming read-only before rename preserves the original and removes the temporary file', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-lock-'))
+  const output = path.join(dir, 'image.png')
+  fs.writeFileSync(output, 'original')
+  t.after(() => { fs.chmodSync(output, 0o600); fs.rmSync(dir, {recursive:true, force:true}) })
+  const h = setup({...fs, writeFileSync(fd, bytes) {
+    fs.writeFileSync(fd, bytes)
+    fs.chmodSync(output, 0o444)
+  }})
+  h.editor.toImage = async () => ({blob:{arrayBuffer:async()=>Buffer.from('new')},width:1,height:1})
+  const failure = await failedJob(h, 'preview', {path:'a.md', format:'png', output})
+  assert.equal(failure.code, 'PREVIEW_WRITE_FAILED')
+  assert.deepEqual(fs.readdirSync(dir), ['image.png'])
+  assert.equal(fs.readFileSync(output, 'utf8'), 'original')
+})
+
+test('preview checks effective write access even with writable mode bits', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-access-'))
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}))
+  const output = path.join(dir, 'image.webp')
+  fs.writeFileSync(output, 'original')
+  const h = setup({...fs, accessSync(file, mode) {
+    if (file === output && mode === fs.constants.W_OK) throw new Error('Access denied')
+  }})
+  const failure = await failedJob(h, 'preview', {path:'a.md', output})
+  assert.equal(failure.code, 'INVALID_INPUT')
+  assert.match(failure.message, /Access denied/)
+  assert.equal(fs.readFileSync(output, 'utf8'), 'original')
+})
+
+test('preview-many rejects equivalent names in one directory before rendering', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-case-'))
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}))
+  const h = setup()
+  let renders = 0
+  h.editor.toImage = async () => { renders++ }
+  for (const [a,b] of [['slide.png','SLIDE.PNG'], ['Café.png','CAFE\u0301.png']]) {
+    const outputs = [a,b].map(name => ({format:'png', output:path.join(dir,name)}))
+    const failure = await failedJob(h, 'preview-many', {path:'a.md',outputs}, a)
+    assert.equal(failure.code, 'INVALID_INPUT')
+    assert.match(failure.message, /distinct/)
+  }
+  assert.equal(renders, 0)
+  assert.deepEqual(fs.readdirSync(dir), [])
+  fs.mkdirSync(path.join(dir, 'other'))
+  h.editor.toImage = async () => ({blob:{arrayBuffer:async()=>Buffer.from('image')},width:1,height:1})
+  const outputs = ['slide.png','other/SLIDE.PNG'].map(name => ({format:'png',output:path.join(dir,name)}))
+  assert.equal((await h.invoke('preview-many', {path:'a.md',outputs}, 'different')).previews.length, 2)
 })

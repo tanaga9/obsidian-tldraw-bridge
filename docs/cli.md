@@ -181,9 +181,9 @@ No revision is required. The result includes `created`, `path`, `requestedPath`,
 `currentPageId`, `revision`, records, and `persistence`; use its actual path and revision.
 
 Existing files or folders are rejected. A concurrent name collision may make the
-plugin choose a unique filename. Use `open <path>` for existing notes. If creation
-succeeds but opening or persistence verification fails, the error identifies the
-retained note: recover with `open` and `saved`. The bridge does not delete it.
+plugin choose a unique filename. Use `open <path>` for existing notes. If initialization
+fails after creation, inspect the receipt before continuing. The bridge keeps
+the note. Follow `details.recovery` and do not repeat `create`.
 
 ### Why did creation fail if the note already exists?
 
@@ -204,9 +204,16 @@ The two branches show how the stopping point determines the recovery action.
 | The supplied nonempty body is missing its final newline. | Input validation stopped this request before it created a file. | Add the final newline and submit the corrected request with a fresh request ID. |
 | The user renames `inventory.md` after the body is saved, while the bridge waits for indexing. | The renamed file retains its body. The bridge stops before registering an editor at the old path. | Inspect the path and cause in the `CREATE_INCOMPLETE` receipt. Use `open` and then `saved` on the reported path. Use `markdown-body` to check the retained prose. |
 
-The [input validation test](../tests/runtime.test.cjs#L691-L696)
-checks that no file was created. The [rename test](../tests/runtime.test.cjs#L634-L673)
-checks the reported path, retained body, and reopening. If a request merely
+If a rename happens later, during save verification, the session already exists.
+Use `state` with `details.sessionPath` to preserve its records. The note's current
+path in `details.path` may differ. Opening it there would conflict with the original
+session. Verify the note's identity before continuing. If the same note returns
+to the session path, use `saved` to check it again.
+
+The [input validation test](../tests/runtime.test.cjs#L853-L858)
+checks that no file was created. The [early rename test](../tests/runtime.test.cjs#L794-L835)
+checks the reported path, retained body, and reopening. The [late rename test](../tests/runtime.test.cjs#L1922)
+checks recovery through the original session. If a request merely
 times out, inspect `status <request-id>` before drawing either conclusion.
 
 ## Image insertion
@@ -305,6 +312,14 @@ bridge session. Showing a result in Obsidian is separate from creating or editin
 Bridge and GUI Editors have separate Undo histories. Reopen sessions after an
 Obsidian restart.
 
+If an open note moves, disappears or is replaced, the bridge stops edits,
+exports, `saved` and `close` with `DOCUMENT_PATH_CONFLICT`. Check the request
+outcome and inspect `state <original-path>` for in-memory records and
+`fileConflict.details`. A moved note may have a `currentPath` there. If the edit
+was already applied, check the actual note before continuing and do not repeat
+the edit. Returning the same file to its original path allows verification again.
+Creating a new note at that path does not restore the session.
+
 Drawing runtime source updates wait until all bridge sessions are explicitly
 closed. While sessions remain, diagnostics and normal operations continue on the
 existing runtime; `doctor.pendingUpdate` reports `reason: "open_sessions"` and
@@ -324,7 +339,13 @@ python3 bridge.py --vault Documents preview 'Drawings/example.md' --format webp 
 ```
 
 WebP is the default, at quality 0.9. Use `--format png` for lossless PNG output.
-Format is not inferred from the filename. `--quality` accepts 0–1 for WebP
+Use a matching `.webp` or `.png` extension (case insensitive) for all previews,
+including `--preview-output`. A `.png` filename requires explicit PNG format.
+The bridge rejects read-only files, symbolic links, files with multiple hard links
+and non-regular files. Each successful export replaces its destination with a completed image
+from the same directory. Choose existing image paths only for intended updates.
+
+`--quality` accepts 0–1 for WebP
 (including when `--format` is omitted) and is rejected with `--format png`.
 Selection, bounds, scale, and revision checks work with both formats. The result
 includes `format`, the captured `revision`, and `sha256` of the exported image
@@ -349,12 +370,15 @@ For multiple pages or views of the same saved document, save a JSON array as
 python3 bridge.py --vault Documents preview-many 'Drawings/example.md' --revision '<revision>' --input outputs.json
 ```
 
-Use existing page/shape IDs and output directories. The array accepts 1–32
+Use existing page/shape IDs and output directories. Within each directory,
+choose names that differ after Unicode normalization and case conversion.
+For example, `slide.png` and `SLIDE.PNG` conflict even on case-sensitive volumes.
+The array accepts 1–32
 standalone preview specifications; omit `pageId` to use the original selected
 page. Success returns `revision`, matching `persistence`, and ordered `previews`.
 All rendering and save checks finish before writing any file. Rendering, save,
 and revision failures preserve outputs. A filesystem write failure can leave
-partial output; `PREVIEW_WRITE_FAILED` reports completed images and the failed
+earlier images updated. `PREVIEW_WRITE_FAILED` reports completed images and the failed
 path. See [the output and recovery contract](../integrations/codex/skills/obsidian-tldraw/references/operations.md#page-selection-and-multiple-views).
 
 ## Repeated local edits
